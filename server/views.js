@@ -14,7 +14,7 @@ import { handleConnectRequests } from '../lib/connect.js';
 import { autoApprovePending } from '../lib/approve.js';
 import { pushToRelay, pullAllFromRelay } from '../lib/relay.js';
 import { replyOf } from '../lib/reply.js';
-import { screen, skipScreen } from '../lib/guard.js';
+import { screen, skipScreen, dueForScreen, failedEntry, screenState } from '../lib/guard.js';
 import { warn } from '../lib/log.js';
 import { hasRoom, humanBytes, freeBytes } from '../lib/disk.js';
 import { t, tf } from '../lib/i18n.js';
@@ -37,12 +37,14 @@ async function screenPair(pairId, peerDeviceId) {
   const sc = await readScreen(pairId);
   const msgs = await messagesOf(pairId);
   for (const m of msgs) {
-    if (m.from !== peerDeviceId || sc[m.id] || skipScreen(m)) continue;
+    if (m.from !== peerDeviceId || !dueForScreen(sc[m.id]) || skipScreen(m)) continue;
     const key = pairId + ':' + m.id;
     if (screenInFlight.has(key)) continue;
     screenInFlight.add(key);
     screen({ body: m.body }).then(async (v) => {
-      if (v.checked) { const cur = await readScreen(pairId); cur[m.id] = { flag: v.flag, reason: v.reason }; await writeJson(screenPath(pairId), cur); }
+      const cur = await readScreen(pairId);
+      cur[m.id] = v.checked ? { flag: v.flag, reason: v.reason } : failedEntry(cur[m.id]);
+      await writeJson(screenPath(pairId), cur);
     }).catch((e) => {
       // 縁が消えた後の書き込み失敗(ENOENT)は正常なので警告に出さない
       // （正常なノイズで本当の異常が埋もれるのを防ぐ）。それ以外は記録する。
@@ -210,7 +212,7 @@ export async function pairJson(id, opt = {}) {
     version: peer.app_version || '', version_at: peer.app_version_at || '', my_version: await appVersion(),
     total: all.length, hasMore,
     messages: list.map((m) => ({ id: m.id, mine: m.from === me.device_id, body: m.body,
-      at: m.created_at, suspicious: sc[m.id] || null, reply: replyOf(m, all) })),
+      at: m.created_at, suspicious: sc[m.id] || null, ...(m.from === me.device_id ? {} : { screen: screenState(sc[m.id]) }), reply: replyOf(m, all) })),
   };
 }
 
@@ -240,7 +242,7 @@ export async function inboxJson() {
         done: !!triage || doneBefore(ts2, id, m.id), // 済（バッジに数えない）
         handed_to: handed[m.id] || '', category,
         snip: String(m.body || '').split('\n').map((x) => x.trim()).find(Boolean)?.slice(0, 80) || '', // 一覧で見分けるための冒頭1行
-        suspicious: sc[m.id] && sc[m.id].flag ? { reason: sc[m.id].reason } : false });
+        suspicious: sc[m.id] && sc[m.id].flag ? { reason: sc[m.id].reason } : false, screen: screenState(sc[m.id]) });
     }
   }
   return items.sort((a, b) => (a.at < b.at ? 1 : -1));
@@ -261,7 +263,7 @@ export async function letterJson(pairId, id) {
           await pushToRelay({ pairId, relayDir: RELAY, peerDeviceId: peer.device_id }); }
         catch (e) { warn(tf('read receipt ({pair})', { pair: pairId }), e); }
       }
-      return { pair: pairId, id, at: m.created_at, body: m.body, label, suspicious: sc[id] || null,
+      return { pair: pairId, id, at: m.created_at, body: m.body, label, suspicious: sc[id] || null, screen: screenState(sc[id]),
         channels, inquiries: inq[id] || [], reply: replyOf(m, msgs) }; }
   }
   return { error: 'not found' };

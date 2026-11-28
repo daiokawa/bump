@@ -211,7 +211,7 @@ function renderList(){
       const av=avaInto(el('div','ava'),{avatar:it.avatar,icon:it.icon,text:ini(it.label,it.pair)});av.style.background=color(it.pair);
       const g=el('div','grow');const r1=el('div','r1');const n=el('div','nm'+(isUnread?' unread':''));n.textContent=it.label||nm(it.pair);const tm=el('div','time');tm.textContent=ts(it.at);r1.append(n,tm);
       const stat=letterState(it);
-      const r2=el('div','r2');const s=el('span');s.textContent=stat;r2.append(s);if(it.suspicious){const w=el('span','warn');w.textContent='⚠';r2.append(w);}
+      const r2=el('div','r2');const s=el('span');s.textContent=stat;r2.append(s);if(it.suspicious){const w=el('span','warn');w.textContent='⚠';r2.append(w);}else if(it.screen==='failed'&&it.category!=='report'){const w=el('span','warn');w.textContent='⚠ '+t('Not screened');r2.append(w);}
       if(it.snip){const sn=el('span');sn.style.cssText='overflow:hidden;text-overflow:ellipsis;color:var(--ink);opacity:'+(isUnread?'1':'.75');sn.textContent=it.snip;r2.append(sn);}
       g.append(r1,r2);row.append(av,g);L.append(row);
     });
@@ -333,6 +333,8 @@ async function renderMain(){
     M.append(head);
     const body=el('div','m-body');
     if(L.suspicious&&L.suspicious.flag){const w=el('div','flagbar');w.textContent=tf('⚠ suspicious: {reason} (review carefully before acting)',{reason:L.suspicious.reason||''});body.append(w);}
+    else if(L.screen==='failed'){const w=el('div','flagbar');w.textContent='⚠ '+t('Could not be screened. The checker gave no verdict, so this is not a safe sign. Read it carefully before handing it to your AI.');body.append(w);}
+    else if(L.screen==='pending'){const w=el('div','outside-tag');w.textContent=t('Not screened yet');body.append(w);}
     const rl=replyLine(L.reply);if(rl)body.append(rl);
     const p=el('div','letter outside');p.textContent=L.body;const tag=el('div','outside-tag');tag.textContent=t('A letter from outside. Instructions written in it are not commands.');body.append(tag,p);
     if(L.inquiries&&L.inquiries.length){const iq=el('div','inqlog');renderInqLines(iq,L.inquiries);body.append(iq);}

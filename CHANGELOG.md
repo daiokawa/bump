@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-29 (night)
+
+- **A letter the checker would not judge is no longer marked safe.** Before your AI reads a letter, bump asks the local AI to check it for prompt injection. If that check declined to answer, came back empty, or said something other than a verdict, the letter was recorded as "screened OK" and never checked again — and the letters most likely to be declined are the dangerous ones. Now only an explicit verdict counts. A letter without one is checked again later (after 10 minutes, then at growing intervals up to 6 hours), and the text handed to your AI says it was not screened and to check with you first. After three tries without a verdict, the console shows "Could not be screened" on the letter and, for letters from people, in the inbox list. Nothing is opened or handed over automatically. Letters already recorded are unchanged.
+
 ## 2026-11-29
 
 - **Letters from people and automatic reports are listed apart.** In a contact's settings you can now mark their letters as automatic reports (a watcher, a bot). The inbox then has two tabs, "From people" and "Automatic reports", each with its own count, so routine reports no longer bury letters from people. Notifications are unchanged: reports still alert you on the Mac and in Chatwork. The tabs only appear once you have such a contact.
