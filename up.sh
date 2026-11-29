@@ -16,8 +16,7 @@ run(){ node bin/bump.js "$@"; }
 stop(){ pkill -f "server/web.js" 2>/dev/null||true; pkill -f "server/relay-server.js" 2>/dev/null||true; pkill -f "bump.js daemon" 2>/dev/null||true; echo "停止しました"; }
 [ "${1:-}" = "stop" ] && { stop; exit 0; }
 
-# 配達の住所＝Tailscale の自分のIP（取れなければlocalhost）。relayサーバをここで公開する。
-TS_IP="$(tailscale ip -4 2>/dev/null | head -1)"
+# tailscale の無い環境（Linux 等）で set -e により黙って止まっていたので、使っていない IP 取得は外した。
 RELAY_URL="http://127.0.0.1:8791"  # relayはloopbackバインド。外はFunnelが127.0.0.1へプロキシ
 
 mkdir -p "$HUB" "$RELAY"
