@@ -176,14 +176,17 @@ export async function stateJson() {
     screenPair(id, peer.device_id); // fire-and-forget メタ点検
     const sc = await readScreen(id);
     const tri = await readTriage(id), ts2 = await twoStateDone();
-    // まだ＝渡す・確認した・断るのどれもしていない手紙（着信一覧の「まだ」と同じ数え方）
-    const unread = msgs.filter((m) => m.from === peer.device_id && !isControl(m) && !tri[m.id] && !doneBefore(ts2, id, m.id)).length;
+    // unread＝開いていない手紙（voice-code などがこの意味で読むので変えない）。
+    // todo＝まだ（渡す・確認した・断るのどれもしていない。着信一覧の「まだ」と同じ数え方）。
+    const theirs = msgs.filter((m) => m.from === peer.device_id && !isControl(m));
+    const unread = theirs.filter((m) => !opened.has(m.id)).length;
+    const todo = theirs.filter((m) => !tri[m.id] && !doneBefore(ts2, id, m.id)).length;
     const last = msgs.length ? msgs[msgs.length - 1].created_at : null;
     const flagged = msgs.some((m) => m.from === peer.device_id && sc[m.id] && sc[m.id].flag);
     pairs.push({ id, name: peer.name || '', alias: peer.alias || '', icon: peer.icon || '', avatar: peer.avatar || '', banner: peer.banner || '', label: contactLabel(id, peer.name, peer.alias, peer.ai),
       device: peer.device_id.slice(0, 8), verified: !!peer.verified, confirmed: confirmedBy(peer),
       awaiting: awaitingOf(peer), auto: peer.auto_connected || null,
-      unread, lastActivity: last, flagged, category: peer.category === 'report' ? 'report' : 'person' });
+      unread, todo, lastActivity: last, flagged, category: peer.category === 'report' ? 'report' : 'person' });
   }
   return { me: { device_id: me.device_id }, pairs };
 }

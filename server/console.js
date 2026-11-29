@@ -220,9 +220,9 @@ function renderList(){
     cache.pairs.forEach(p=>{
       const row=el('div','row'+(sel&&sel.pair===p.id&&sel.type==='pair'?' sel':''));row.onclick=()=>{sel={type:'pair',pair:p.id};renderList();renderMain();};
       const av=avaInto(el('div','ava'),{avatar:p.avatar,icon:p.icon,text:ini(p.label,p.id)});av.style.background=color(p.id);
-      const g=el('div','grow');const r1=el('div','r1');const n=el('div','nm'+(p.unread?' unread':''));n.textContent=p.label||nm(p.id);const tm=el('div','time');tm.textContent=ts(p.lastActivity);r1.append(n,tm);
+      const g=el('div','grow');const r1=el('div','r1');const n=el('div','nm'+(p.todo?' unread':''));n.textContent=p.label||nm(p.id);const tm=el('div','time');tm.textContent=ts(p.lastActivity);r1.append(n,tm);
       // 次にすることだけを出す：まだの手紙の数／相手の承認待ち。どちらも無ければ何も出さない。
-      const r2=el('div','r2');if(p.unread){const s2=el('span');s2.style.cssText='color:var(--blue);font-weight:700';s2.textContent=tf('{n} to handle',{n:p.unread});r2.append(s2);}
+      const r2=el('div','r2');if(p.todo){const s2=el('span');s2.style.cssText='color:var(--blue);font-weight:700';s2.textContent=tf('{n} to handle',{n:p.todo});r2.append(s2);}
       if(p.category==='report'){const s3=el('span');s3.textContent=t('Automatic reports');r2.append(s3);}
       if(p.awaiting){const w=el('span');w.style.cssText='color:#c05621;font-weight:700';w.textContent=t('Waiting for them to approve');r2.append(w);}  // 片側だけの縁
       g.append(r1,r2);row.append(av,g);L.append(row);

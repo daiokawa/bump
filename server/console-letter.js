@@ -50,7 +50,7 @@ function letterState(it) {
 // 連絡先の詳細の見出しの下：次にすることと、最後のやり取り（到達の丸は中継では分からないので出さない）。
 function pairMeta(P, p) {
   const out = [];
-  if (p.unread) out.push(tf('{n} to handle', { n: p.unread }));
+  if (p.todo) out.push(tf('{n} to handle', { n: p.todo }));
   if (p.lastActivity) out.push(tf('Last letter {at}', { at: ts(p.lastActivity) }));
   if ((P.category || p.category) === 'report') out.push(t('Automatic reports'));
   return out.join(' · ');
