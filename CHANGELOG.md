@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-30
+
+- **The check also finds Claude Code installed with nvm.** Started by launchd, the console looks for `claude` in a few fixed places; a Claude Code installed through nvm (`~/.nvm/versions/node/<version>/bin`) was not among them, so every letter showed "not screened". The newest nvm version is now searched too, and its folder is put on the PATH so its `node` is found.
+
 ## 2026-11-29 (night)
 
 - **Opening a letter clears the unread count in tools that read it again.** With the to-handle/done change, the console's `/api/state` began reporting to-handle letters as `unread`, so voice-code's bump badge stayed lit after you opened a letter. `unread` again means "not opened yet"; the to-handle count is a separate `todo` field, which the console's contact list now uses.
