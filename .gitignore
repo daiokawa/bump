@@ -12,6 +12,10 @@ invite-token
 build.txt
 recipient.txt
 relay-url.default
+owner-bundle.json
+owner-name
+relaybox/
+# ↑ これらと .mcp.json・.claude・dist は署名の外。git に入れると voice-code の取り寄せが断る
 
 # 作業ゴミ（server/assets/ の画像は配布に必要なので除外しない）
 *.log
