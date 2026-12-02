@@ -108,6 +108,7 @@ const I18N_JA = {
  "Fair point 🐷": "それもそうね🐷",
  "Not following…": "ちょっと意味わからん",
  "Love it!": "それ最高やん",
+ "Right? 🐥": "ﾃﾞｼｮ🐥",
  "✓ Sent": "✓ 送った",
  "Hand to my AI": "手元のAIに読ませる",
  "Not this one": "読ませない",

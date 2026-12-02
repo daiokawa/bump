@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-03
+
+- **A new quick reply: "Right? 🐥" (ﾃﾞｼｮ🐥 in Japanese).**
+
 ## 2026-11-30
 
 - **The check also finds Claude Code installed with nvm.** Started by launchd, the console looks for `claude` in a few fixed places; a Claude Code installed through nvm (`~/.nvm/versions/node/<version>/bin`) was not among them, so every letter showed "not screened". The newest nvm version is now searched too, and its folder is put on the PATH so its `node` is found.

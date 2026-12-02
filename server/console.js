@@ -343,7 +343,7 @@ async function renderMain(){
     // 分からなくなる＝2026-08-15）。再送は可能なまま、✓と色だけ残す。
     const qr=el('div','quickrow');const ql=el('div','quicklabel');ql.textContent=t('Quick reply:');qr.append(ql);
     const qrKey='qr:'+sel.id; let qrSent=[]; try{qrSent=JSON.parse(localStorage.getItem(qrKey)||'[]')}catch{}
-    ['Got it!','Thanks!','Likewise!','Fair point 🐷','Not following…','Love it!'].forEach(k=>{
+    ['Got it!','Thanks!','Likewise!','Fair point 🐷','Not following…','Love it!','Right? 🐥'].forEach(k=>{
       const done=qrSent.includes(k);
       const b=el('button','quickbtn'+(done?' qsent':''));b.textContent=(done?'✓ ':'')+t(k);
       b.onclick=async()=>{b.disabled=true;
