@@ -345,12 +345,12 @@ async function renderMain(){
     const qrKey='qr:'+sel.id; let qrSent=[]; try{qrSent=JSON.parse(localStorage.getItem(qrKey)||'[]')}catch{}
     ['Got it!','Thanks!','Likewise!','Fair point 🐷','Not following…','Love it!','Right? 🐥'].forEach(k=>{
       const done=qrSent.includes(k);
-      const b=el('button','quickbtn'+(done?' qsent':''));b.textContent=(done?'✓ ':'')+t(k);
+      const b=el('button','quickbtn'+(done?' qsent':''));const ck=el('span','qcheck');ck.textContent='✓';b.append(ck,t(k));
       b.onclick=async()=>{b.disabled=true;
         // 送れたときだけ ✓ を付ける。中継に置けなかった時は「あとで届く」と知らせる（常駐が投函し直す）。
         try{const r=await postJson('/api/send',{id:sel.pair,body:t(k),re:sel.id});
           if(!qrSent.includes(k)){qrSent.push(k);try{localStorage.setItem(qrKey,JSON.stringify(qrSent))}catch{}}
-          b.classList.add('qsent');b.textContent='✓ '+t(k);
+          b.classList.add('qsent');
           toast(r.delivered===false?t('Sent. It will reach them a little later.'):tf('Sent "{msg}".',{msg:t(k)}));}
         catch(e){toast(tf('Could not send: {msg}',{msg:e.message}),'err');}
         b.disabled=false;};
