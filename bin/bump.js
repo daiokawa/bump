@@ -205,6 +205,8 @@ async function cmdRequest(pairId, flags) {
   await ensurePair(name);
   if (!(await hasPeer(name))) {
     const peer = engagePeer({ pairId: name, bundle }); peer.engaged_at = now();
+    const { cleanRelays } = await import('../lib/relays.js');
+    const rl = cleanRelays(bundle.relays); if (rl.length) peer.relays = rl;   // 相手の中継＝送り先
     await writePeer(name, peer);
     await logEvent(name, { type: 'engaged', peer: peer.device_id, via: 'request' }, now());
   }
@@ -212,7 +214,7 @@ async function cmdRequest(pairId, flags) {
   // 専用パッケージに焼き込まれた合言葉があれば黙って載せる（相手側が機械で突き合わせる）。
   // --token での明示指定も可。無い場合は相手の画面でdevice番号の読み合わせになる。
   const token = flags.token || await readFile(join(__dir, '..', 'invite-token'), 'utf8').then((s) => s.trim()).catch(() => '');
-  const r = await sendConnectRequest({ identity: id, toDeviceId: bundle.device_id,
+  const r = await sendConnectRequest({ identity: id, toDeviceId: bundle.device_id, relays: bundle.relays,
     name: flags.name || '', note: flags.note || '', token, relayDir, now });
   out(tf('Connect request sent (you can exchange once approved): {id}', { id: r.id }));
   out(tf('Bond name: {name}', { name }));

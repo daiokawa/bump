@@ -206,6 +206,7 @@ const I18N_JA = {
  "This is your own link. It has no time limit and anyone you send it to can use it. When they open it, you are connected.": "あなたのリンクです。期限はなく、何人に送っても使えます。相手が開くと、その場でつながります。",
  "An invite to connect on bump:": "bump でつながるための招待です：",
  "Remake your link?": "リンクを作り直しますか？",
+ "No relay reachable from outside is set, so this link does not work for people on other Macs yet.": "外から届く中継が設定されていないため、このリンクはほかの Mac の方にはまだ使えません。",
  "The link you sent before stops working. People already connected stay connected.": "前に送ったリンクは使えなくなります。すでにつながっている方とは、つながったままです。",
  "Remake the link": "リンクを作り直す",
  "Made a new link. The old one no longer works.": "新しいリンクを作りました。前のリンクは使えません。",

@@ -64,6 +64,7 @@ async function makeInvite(fresh){
     catch(e){box.value='';ex.textContent=tf('Could not make a link: {msg}',{msg:e.message});$('reInvite').style.display='';return;}}
   box.value=location.origin+'/join#i='+inv.token;cp.disabled=false;$('shareBtn').disabled=false;
   ex.textContent=t('This is your own link. It has no time limit and anyone you send it to can use it. When they open it, you are connected.');
+  if(inv.reachable===false){const w=el('div');w.style.color='var(--red)';w.textContent=t('No relay reachable from outside is set, so this link does not work for people on other Macs yet.');ex.append(w);}
   $('reInvite').style.display='';
 }
 $('add').onclick=()=>{$('connScrim').classList.add('on');$('inviteLink').value='';qrLoaded=false;$('qrSection').style.display='none';$('toggleQR').textContent=t('Connect in person with QR ▾');showPaste(false);};

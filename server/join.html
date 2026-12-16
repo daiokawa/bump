@@ -51,6 +51,8 @@ const JADICT={
   'Please enter your name.':'名前を入れてください。',
   'Connected with {name}':'{name} さんとつながりました',
   'Their bump picks this up in about a minute. Letters you send before then are delivered at that point.':'相手の bump がこのつながりを受け取るまで、1分ほどかかります。それまでに送った手紙は、受け取られた時点で届きます。',
+  'Not connected yet':'まだつながっていません',
+  'Your name and photo are shared with them.':'あなたの名前と写真が相手に届きます。',
   'Could not send the request. Open bump and press "Send the request again" on their contact.':'申し込みを送れませんでした。bump を開き、相手の連絡先の「申し込みをもう一度送る」を押してください。',
   'Connected':'つながりました',
   'They are in your list. You can now exchange letters.':'相手を連絡先に追加しました。これで手紙をやり取りできます。',
@@ -73,7 +75,7 @@ function avaOf(name){const a=el('div','ava');a.textContent=[...(name||'?')][0];r
 // 名前が空なら、ここで決めてもらう（決めるまで申し込まない）。
 function askName(inviter){return new Promise((resolve)=>{
   const h=el('h1');h.textContent=t('First, your name');
-  const s=el('div','sub');s.textContent=tf('This is how you appear on {name}\'s screen. You can change it later.',{name:inviter});
+  const s=el('div','sub');s.textContent=tf('This is how you appear on {name}\'s screen. You can change it later.',{name:inviter})+' '+t('Your name and photo are shared with them.');
   const inp=el('input','fld');inp.placeholder=t('Your name');inp.maxLength=40;
   const lab=el('div','sub');lab.style.marginTop='14px';lab.textContent=t('Icon (optional)');
   const pic=el('img','pick');pic.alt='';pic.style.display='none';
@@ -111,8 +113,8 @@ function askName(inviter){return new Promise((resolve)=>{
   if(r.error){ return fail(r.error==='expired'?t('This invite link has expired. Ask them to send their link again.'):t('Could not verify the invite link.')); }
   const h=el('h1'),s=el('div','sub');
   if(bundle.invite_link){
-    h.textContent=tf('Connected with {name}',{name:inviter});
-    s.textContent=r.requested?t('Their bump picks this up in about a minute. Letters you send before then are delivered at that point.')
+    h.textContent=r.requested?tf('Connected with {name}',{name:inviter}):t('Not connected yet');   // 送れなかった時に「つながりました」と出さない
+    s.textContent=r.requested?t('Their bump picks this up in about a minute. Letters you send before then are delivered at that point.')+' '+t('Your name and photo are shared with them.')
       :t('Could not send the request. Open bump and press "Send the request again" on their contact.');
     if(!r.requested)s.className='sub err';
   }else{ h.textContent=t('Connected'); s.textContent=t('They are in your list. You can now exchange letters.'); }

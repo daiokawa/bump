@@ -41,7 +41,7 @@ const { pairNameFor } = await import('../lib/resolve.js');
 const { receiveConnectRequests, listPending, readPending, dropPending, sendConnectRequest,
   readBlocked, blockDevice, unblockDevice } = await import('../lib/connect.js');
 const { matchInvite, markInviteUsed, inviteConflict, myLinkToken, resetMyLink, linkClaims, myLinkClaims } = await import('../lib/invite.js');
-const { sharedRelays, adoptRelays } = await import('../lib/relays.js');
+const { sharedRelays, cleanRelays } = await import('../lib/relays.js');
 // 自分のリンクには期限を設けない（2026-12-17）。署名の形式が期限を必須にしているので、100年先を入れる。
 const LINK_TTL_SEC = 100 * 365 * 86400;
 // データ層（サイドカー保存＋画面用JSONビュー）。BUMP_HOME 設定後に読み込む。
@@ -167,7 +167,8 @@ const server = createServer(async (req, res) => {
       // 画像は承認のあとに届くプロフィールの手紙で伝わる（承認時の pushProfile）。
       const b = signedBundle(await identity(), now(), LINK_TTL_SEC, { name: prof.name || '', icon: prof.icon || '', invite_link: await myLinkToken(), relays: sharedRelays() });
       const token = Buffer.from(JSON.stringify(b), 'utf8').toString('base64url');
-      return json(res, 200, { token, expires_at: b.expires_at, device: b.device_id.slice(0, 8) });
+      // reachable＝外から届く中継が1つもなければ false（このリンクでは、離れた相手の申し込みが届かない）
+      return json(res, 200, { token, expires_at: b.expires_at, device: b.device_id.slice(0, 8), reachable: b.relays.length > 0 });
     }
     // 自分のリンクを作り直す（古いリンクは使えなくなる）。次の /api/invite から新しい合言葉が出る。
     if (url.pathname === '/api/invite/reset' && req.method === 'POST') { await resetMyLink(); return json(res, 200, { reset: true }); }
@@ -356,6 +357,8 @@ const server = createServer(async (req, res) => {
       const peer = engagePeer({ pairId: id, bundle });
       peer.engaged_at = now();
       peer.name = String(bundle.name || '').trim().slice(0, 40); peer.icon = bundle.icon || ''; peer.avatar = safeImage(bundle.avatar, AVATAR_MAX); peer.banner = safeImage(bundle.banner, BANNER_MAX); peer.links = bundle.links || ''; peer.channels = sanitizeChannels(bundle.channels); // 相手の認証済みプロフィール
+      // 送り先＝招待に載っていた相手の中継（中継が違う二人でも届くように 2026-12-16）。自分の中継の一覧には足さない。
+      { const rl = cleanRelays(bundle.relays); if (rl.length) peer.relays = rl; else if (ex && ex.relays) peer.relays = ex.relays; }
       markConfirmed(peer, b.via === 'camera' ? 'qr' : 'none', now()); // 直接スキャンのみ対面QR
       carryLocalPeer(peer, ex);                      // 手元設定(表示名・可視化等)は再接続でも保全
       carryConfirmation(peer, ex);
@@ -363,13 +366,11 @@ const server = createServer(async (req, res) => {
       await logEvent(id, { type: peer.verified ? 'paired-verified' : 'engaged', peer: peer.device_id }, now());
       // 招待リンク・QRを開いた側から、招待した側へ接続を申し込む（合言葉つき＝相手は承認なしで縁を結ぶ）。
       // 先に申し込んでからプロフィールを送る（相手の側で縁ができる前の手紙は預かられ、縁ができたら届く）。
-      // 招いた側の中継を先に自分の一覧へ足す。足さないと、中継が違う二人の間で申し込みが届かない（2026-12-16）。
       let requested = false;
       if (typeof bundle.invite_link === 'string' && bundle.invite_link) {
-        await adoptRelays(bundle.relays).catch((e) => warn(t('receiving connect requests'), e));
         try { const prof = await readProfile();
           await sendConnectRequest({ identity: await identity(), toDeviceId: bundle.device_id, name: String(prof.name || '').trim(),
-            token: bundle.invite_link, relayDir: RELAY, now }); requested = true; }
+            token: bundle.invite_link, relayDir: RELAY, now, relays: peer.relays }); requested = true; }
         catch (e) { warn(t('receiving connect requests'), e); }
         // 相手の側ではまだ縁が無い（申し込みが承認されるまで）。それをこちらの画面に出し、届いていない
         // 時はもう一度送れるようにする（中継で申し込みが落ちても、片側だけの縁に誰も気づかなかった 2026-11-28）。
@@ -388,7 +389,7 @@ const server = createServer(async (req, res) => {
       if (!peer.awaiting) return json(res, 400, { error: t('They have already approved you.') });
       const prof = await readProfile();
       try { await sendConnectRequest({ identity: await identity(), toDeviceId: peer.device_id, name: String(prof.name || '').trim(),
-        token: peer.awaiting.token, relayDir: RELAY, now }); }
+        token: peer.awaiting.token, relayDir: RELAY, now, relays: peer.relays }); }
       catch (e) { return json(res, 502, { error: e.message }); }
       peer.awaiting = { ...peer.awaiting, sent: true, resent_at: now() };
       await writePeer(String(b.id), peer);
