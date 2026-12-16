@@ -40,7 +40,7 @@ const { approveRequest, autoApprovePending, readAuto, writeAuto } = await import
 const { pairNameFor } = await import('../lib/resolve.js');
 const { receiveConnectRequests, listPending, readPending, dropPending, sendConnectRequest,
   readBlocked, blockDevice, unblockDevice } = await import('../lib/connect.js');
-const { matchInvite, markInviteUsed, inviteConflict, myLinkToken, linkClaims, myLinkClaims } = await import('../lib/invite.js');
+const { matchInvite, markInviteUsed, inviteConflict, myLinkToken, resetMyLink, linkClaims, myLinkClaims } = await import('../lib/invite.js');
 const { sharedRelays, adoptRelays } = await import('../lib/relays.js');
 // 自分のリンクには期限を設けない（2026-12-17）。署名の形式が期限を必須にしているので、100年先を入れる。
 const LINK_TTL_SEC = 100 * 365 * 86400;
@@ -169,6 +169,8 @@ const server = createServer(async (req, res) => {
       const token = Buffer.from(JSON.stringify(b), 'utf8').toString('base64url');
       return json(res, 200, { token, expires_at: b.expires_at, device: b.device_id.slice(0, 8) });
     }
+    // 自分のリンクを作り直す（古いリンクは使えなくなる）。次の /api/invite から新しい合言葉が出る。
+    if (url.pathname === '/api/invite/reset' && req.method === 'POST') { await resetMyLink(); return json(res, 200, { reset: true }); }
     // 自分のリンクからつながった方（招待した側の画面用）。使った鍵を、縁・承認待ちの名前に直して返す。
     if (url.pathname === '/api/invites/recent') {
       const byDev = {};
@@ -227,7 +229,7 @@ const server = createServer(async (req, res) => {
       if (!id) return json(res, 400, { error: t('id required') });
       const base = pairPaths(id).base;
       if (!base.includes('/pairs/')) return json(res, 400, { error: 'bad id' }); // 保険
-      try { await readPeer(id); } catch { return json(res, 404, { error: 'not found' }); }
+      let peerDev; try { peerDev = await readPeer(id); } catch { return json(res, 404, { error: 'not found' }); }
       if (b.purge) {
         await rm(base, { recursive: true, force: true });   // 履歴もろとも
       } else {
@@ -235,7 +237,9 @@ const server = createServer(async (req, res) => {
         for (const f of ['peer.json', 'cursor.json', 'seen.json', 'opened.json', 'triage.json', 'screen.json', 'inquiry.json', 'sent-status.json', 'handed.json'])
           await rm(join(base, f), { force: true });
       }
-      return json(res, 200, { unengaged: id, purged: !!b.purge });
+      // ブロックも：リンクは何度でも使えるので、解いただけだと同じ相手がリンクから結び直せる。鍵ごと止める。
+      if (b.block) await blockDevice(peerDev.device_id, peerDev.name);
+      return json(res, 200, { unengaged: id, purged: !!b.purge, blocked: !!b.block });
     }
     // --- 接続リクエスト（承認する着信）-------------------------------------
     // 承認待ちの一覧。呼ばれるたびにrelayから新しい申請を取り込む（署名検証はconnect.js側）。

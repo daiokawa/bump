@@ -64,9 +64,15 @@ async function makeInvite(fresh){
     catch(e){box.value='';ex.textContent=tf('Could not make a link: {msg}',{msg:e.message});$('reInvite').style.display='';return;}}
   box.value=location.origin+'/join#i='+inv.token;cp.disabled=false;$('shareBtn').disabled=false;
   ex.textContent=t('This is your own link. It has no time limit and anyone you send it to can use it. When they open it, you are connected.');
+  $('reInvite').style.display='';
 }
 $('add').onclick=()=>{$('connScrim').classList.add('on');$('inviteLink').value='';qrLoaded=false;$('qrSection').style.display='none';$('toggleQR').textContent=t('Connect in person with QR ▾');showPaste(false);};
-$('reInvite').onclick=()=>makeInvite(true);
+// 作り直すと、前のリンクでは自動でつながらなくなる（前のリンクから来た申し込みは承認待ちに並ぶ）。つながった縁はそのまま。
+$('reInvite').onclick=async()=>{
+  if(lastInv){const r=await askModal({title:t('Remake your link?'),body:t('The link you sent before stops working. People already connected stay connected.'),
+    actions:[{label:t('Remake the link'),value:'go',kind:'danger'}]});if(!r)return;
+    try{await postJson('/api/invite/reset',{});}catch(e){toast(e.message,'err');return;}}
+  await makeInvite(true);if(lastInv)toast(t('Made a new link. The old one no longer works.'));};
 // 共有ボタン：使えるブラウザ（Mac の Safari・Chrome、スマホ）では共有シートから LINE などへ直接渡せる。
 // 使えなければ出さない（コピーだけ）。渡すのはリンクと一言だけ。
 if(navigator.share)$('shareBtn').style.display='';

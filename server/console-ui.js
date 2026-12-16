@@ -144,10 +144,11 @@ async function releaseBond(pairId, label, onDone) {
   const r = await askModal({ title: tf('Release the bond with {name}?', { name: label }),
     body: t('Releasing removes them from your contacts, and their letters stop arriving (they are not notified). Your history stays. To connect again, start over from an invite or a connection request.'),
     typeToConfirm: label, check: t('Also delete the whole history (cannot be undone)'),
-    actions: [{ label: t('Release the bond'), value: 'go', kind: 'danger' }] });
+    actions: [{ label: t('Release the bond'), value: 'go', kind: 'danger' }, { label: t('Release and block'), value: 'block', kind: 'danger' }] });
   if (!r) return;
   try {
-    await postJson('/api/unengage', { id: pairId, purge: r.checked });
+    // ブロックすると、同じ相手が自分のリンクを開き直しても結び直されない
+    await postJson('/api/unengage', { id: pairId, purge: r.checked, block: r.value === 'block' });
     toast(tf(r.checked ? 'Released the bond with {name} and deleted the history.' : 'Released the bond with {name}.', { name: label }));
     onDone && onDone();
   } catch (e) { toast(tf('Could not release the bond: {msg}', { msg: e.message }), 'err'); }
