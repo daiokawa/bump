@@ -40,7 +40,10 @@ const { approveRequest, autoApprovePending, readAuto, writeAuto } = await import
 const { pairNameFor } = await import('../lib/resolve.js');
 const { receiveConnectRequests, listPending, readPending, dropPending, sendConnectRequest,
   readBlocked, blockDevice, unblockDevice } = await import('../lib/connect.js');
-const { matchInvite, markInviteUsed, inviteConflict, newLinkInvite, linkClaims, recentLinks } = await import('../lib/invite.js');
+const { matchInvite, markInviteUsed, inviteConflict, myLinkToken, linkClaims, myLinkClaims } = await import('../lib/invite.js');
+const { sharedRelays, adoptRelays } = await import('../lib/relays.js');
+// 自分のリンクには期限を設けない（2026-12-17）。署名の形式が期限を必須にしているので、100年先を入れる。
+const LINK_TTL_SEC = 100 * 365 * 86400;
 // データ層（サイドカー保存＋画面用JSONビュー）。BUMP_HOME 設定後に読み込む。
 const { identity, stateJson, pairJson, inboxJson, searchInbox, letterJson, sentJson,
   markTriage, markHanded, clearTriage, addInquiry, sanitizeChannels, carryLocalPeer, contactLabel, OPEN_SCHEMES,
@@ -149,7 +152,7 @@ const server = createServer(async (req, res) => {
     if (url.pathname === '/api/qr') {
       const prof = await readProfile();
       // QRは軽さ優先＝画像は載せない（名前・絵文字のみ）。画像はつながったあとのプロフィールの手紙で伝わる。
-      const b = signedBundle(await identity(), now(), 300, { name: prof.name || '', icon: prof.icon || '', invite_link: await newLinkInvite() });
+      const b = signedBundle(await identity(), now(), 300, { name: prof.name || '', icon: prof.icon || '', invite_link: await myLinkToken(), relays: sharedRelays() });
       const dataUri = await QRCode.toDataURL(JSON.stringify(b), { margin: 1, width: 340,
         color: { dark: '#16202b', light: '#ffffff' } });
       return json(res, 200, { dataUri, expires_at: b.expires_at, device: b.device_id.slice(0, 8) });
@@ -157,22 +160,21 @@ const server = createServer(async (req, res) => {
     // 招待リンク用トークン（署名付き・短命bundleをbase64url化）。離れた相手向けの主役。
     if (url.pathname === '/api/invite') {
       const prof = await readProfile();
-      // invite_link＝使い切りの合言葉。開いた側がこれを添えて申し込み返し、こちらの承認待ちに「あなたのリンクから」と並ぶ。
+      // invite_link＝自分のリンクの合言葉（期限なし・何度でも使える）。開いた側がこれを添えて申し込み返すと、こちらでも縁ができる。
+      // relays＝こちらが受け取っている中継。開いた側は自分の一覧に足し、申し込みと手紙をそこにも置く。
       // リンクと連絡経路は載せない（リンクは盗み見られうる。確認が済んでからプロフィールの手紙で届く）。
       // 画像も載せない（QRと同じ）。画像入りだとリンクが約3万字になり、LINE などで切れる。
       // 画像は承認のあとに届くプロフィールの手紙で伝わる（承認時の pushProfile）。
-      const b = signedBundle(await identity(), now(), 600, { name: prof.name || '', icon: prof.icon || '', invite_link: await newLinkInvite() });
+      const b = signedBundle(await identity(), now(), LINK_TTL_SEC, { name: prof.name || '', icon: prof.icon || '', invite_link: await myLinkToken(), relays: sharedRelays() });
       const token = Buffer.from(JSON.stringify(b), 'utf8').toString('base64url');
       return json(res, 200, { token, expires_at: b.expires_at, device: b.device_id.slice(0, 8) });
     }
-    // 最近作った招待リンクの様子（招待した側の画面用）。使った鍵を、縁・承認待ちの名前に直して返す。
+    // 自分のリンクからつながった方（招待した側の画面用）。使った鍵を、縁・承認待ちの名前に直して返す。
     if (url.pathname === '/api/invites/recent') {
       const byDev = {};
       for (const id of await listPairs()) { try { const p = await readPeer(id); byDev[p.device_id] = { state: 'connected', name: contactLabel(id, p.name, p.alias, p.ai) }; } catch {} }
       for (const r of await listPending()) if (!byDev[r.device_id]) byDev[r.device_id] = { state: 'pending', name: String(r.name || '').trim() || r.device_id.slice(0, 6) };
-      const out = (await recentLinks()).map((l) => ({ created_at: l.created_at, expired: Date.now() - Date.parse(l.created_at) > 10 * 60_000,
-        used: l.claims.map((d) => byDev[d] || { state: 'gone', name: d.slice(0, 6) }) }));
-      return json(res, 200, out);
+      return json(res, 200, { used: (await myLinkClaims()).slice(-20).reverse().map((d) => byDev[d] || { state: 'gone', name: d.slice(0, 6) }) });
     }
     // 「うまくいかなかったこと」の一覧を、見たので消す（同じものはまた起きれば出る）。
     if (url.pathname === '/api/warnings/clear' && req.method === 'POST') { clearWarnings(); return json(res, 200, { cleared: true }); }
@@ -357,8 +359,10 @@ const server = createServer(async (req, res) => {
       await logEvent(id, { type: peer.verified ? 'paired-verified' : 'engaged', peer: peer.device_id }, now());
       // 招待リンク・QRを開いた側から、招待した側へ接続を申し込む（合言葉つき＝相手は承認なしで縁を結ぶ）。
       // 先に申し込んでからプロフィールを送る（相手の側で縁ができる前の手紙は預かられ、縁ができたら届く）。
+      // 招いた側の中継を先に自分の一覧へ足す。足さないと、中継が違う二人の間で申し込みが届かない（2026-12-16）。
       let requested = false;
       if (typeof bundle.invite_link === 'string' && bundle.invite_link) {
+        await adoptRelays(bundle.relays).catch((e) => warn(t('receiving connect requests'), e));
         try { const prof = await readProfile();
           await sendConnectRequest({ identity: await identity(), toDeviceId: bundle.device_id, name: String(prof.name || '').trim(),
             token: bundle.invite_link, relayDir: RELAY, now }); requested = true; }

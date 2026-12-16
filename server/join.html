@@ -39,7 +39,7 @@ const JADICT={
   'Open bump':'bumpを開く',
   'Invalid invite link.':'招待リンクが正しくありません。',
   'Could not read the invite link.':'招待リンクを読めませんでした。',
-  'This invite link has expired (10 minutes). Ask them to send a new one.':'この招待リンクは期限切れです（10分）。相手に新しいリンクを送ってもらってください。',
+  'This invite link has expired. Ask them to send their link again.':'この招待リンクは期限切れです。相手にもう一度リンクを送ってもらってください。',
   'Could not verify the invite link.':'招待リンクを確かめられませんでした。',
   'An invite from {name}':'{name} さんからの招待です',
   'First, your name':'はじめに、あなたの名前を',
@@ -49,8 +49,8 @@ const JADICT={
   'Choose an image':'画像を選ぶ',
   'Save and connect':'保存してつながる',
   'Please enter your name.':'名前を入れてください。',
-  'Request sent to {name}':'{name} さんに申し込みました',
-  'Your invite code matches, so you will be connected as soon as their bump receives it (about a minute). Letters you send now are delivered then.':'合言葉が合っているので、相手の bump が受け取るとつながります（1分ほど）。今送った手紙も、そのときに届きます。',
+  'Connected with {name}':'{name} さんとつながりました',
+  'Their bump picks this up in about a minute. Letters you send before then are delivered at that point.':'相手の bump がこのつながりを受け取るまで、1分ほどかかります。それまでに送った手紙は、受け取られた時点で届きます。',
   'Could not send the request. Open bump and press "Send the request again" on their contact.':'申し込みを送れませんでした。bump を開き、相手の連絡先の「申し込みをもう一度送る」を押してください。',
   'Connected':'つながりました',
   'They are in your list. You can now exchange letters.':'相手を連絡先に追加しました。これで手紙をやり取りできます。',
@@ -101,18 +101,18 @@ function askName(inviter){return new Promise((resolve)=>{
   try{ const bin=atob(raw.replace(/-/g,'+').replace(/_/g,'/')); bundle=JSON.parse(new TextDecoder().decode(Uint8Array.from(bin,c=>c.charCodeAt(0)))); }catch(e){ return fail(t('Could not read the invite link.')); }
   try{ history.replaceState(null,'',location.pathname); }catch(e){}
   const inviter=String(bundle.name||'').trim()||(bundle.device_id||'').slice(0,6);
-  if(Date.parse(bundle.expires_at)<Date.now()){sessionStorage.removeItem('bump-join');return fail(t('This invite link has expired (10 minutes). Ask them to send a new one.'));}
+  if(Date.parse(bundle.expires_at)<Date.now()){sessionStorage.removeItem('bump-join');return fail(t('This invite link has expired. Ask them to send their link again.'));}
   const me=await fetch('/api/profile').then(r=>r.json()).catch(()=>({}));
   if(!String(me.name||'').trim())await askName(inviter);
   show([avaOf(inviter),Object.assign(el('div','sub'),{textContent:'…'})]);
   const r=await post('/api/scan',{bundle,via:'link'});
   sessionStorage.removeItem('bump-join');
   if(r.key_changed){ return fail(r.error); }   // 既存の縁と鍵が違う＝黙って繋ぎ直さない（文言はサーバ側で翻訳済み）
-  if(r.error){ return fail(r.error==='expired'?t('This invite link has expired (10 minutes). Ask them to send a new one.'):t('Could not verify the invite link.')); }
+  if(r.error){ return fail(r.error==='expired'?t('This invite link has expired. Ask them to send their link again.'):t('Could not verify the invite link.')); }
   const h=el('h1'),s=el('div','sub');
   if(bundle.invite_link){
-    h.textContent=tf('Request sent to {name}',{name:inviter});
-    s.textContent=r.requested?t('Your invite code matches, so you will be connected as soon as their bump receives it (about a minute). Letters you send now are delivered then.')
+    h.textContent=tf('Connected with {name}',{name:inviter});
+    s.textContent=r.requested?t('Their bump picks this up in about a minute. Letters you send before then are delivered at that point.')
       :t('Could not send the request. Open bump and press "Send the request again" on their contact.');
     if(!r.requested)s.className='sub err';
   }else{ h.textContent=t('Connected'); s.textContent=t('They are in your list. You can now exchange letters.'); }

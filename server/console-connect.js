@@ -1,7 +1,7 @@
 // bump 配線盤：つながり方の見える化（2026-11-28）。console.js の後に読む。
 // - 合言葉が合って自動でつながった相手を、左上のカードで知らせる（心当たりがなければその場で解ける）
-// - こちらから申し込んだ相手が、まだ承認していない（＝片側だけの縁）ことを連絡先に出し、もう一度送れる
-// - 「つながる」の小窓に、最近作った招待リンクの様子（まだ誰も開いていない／つながった）を出す
+// - こちらから送ったつながりが、まだ相手の bump に届いていない（＝片側だけの縁）ことを連絡先に出し、もう一度送れる
+// - 「つながる」の小窓に、自分のリンクからつながった方を出す
 // - 貼り付けでつなぐ時も、自分の名前が空なら先に決めてもらう（名無しで相手に届かないように）
 
 Object.assign(I18N_JA, {
@@ -15,16 +15,13 @@ Object.assign(I18N_JA, {
   'Release the bond with {name} and block them? Their letters so far stay in your history.': '{name} さんとの縁を解いて、ブロックしますか？これまでの手紙は履歴に残ります。',
   'Release and block': '解いてブロックする',
   'Released and blocked.': '縁を解いて、ブロックしました。',
-  'Waiting for them to approve': '相手の承認待ち',
-  'Waiting for {name} to approve you': '{name} の承認待ちです',
-  'You sent a connection request at {at}. Until they approve it, only your side has this bond, and your letters wait on the relay. If they do not seem to have it, send it again.': '{at} に接続を申し込みました。相手が承認するまでは、この縁はこちら側にしかありません。送った手紙は中継で待っています。相手に届いていないようなら、もう一度送ってください。',
+  'Not received on their side yet': '相手側にまだ届いていません',
+  'Not yet received by {name}': '{name} さんの bump にまだ届いていません',
+  'You connected at {at}. Until their bump receives it, only your side has this bond, and your letters wait on the relay. If this stays for a long time, send it again.': '{at} につながりを送りました。相手の bump が受け取るまでは、この縁はこちら側にしかなく、送った手紙は中継で待っています。長くこのままなら、もう一度送ってください。',
   'The request could not be sent. Send it again.': '申し込みを送れませんでした。もう一度送ってください。',
-  'Send the request again': '申し込みをもう一度送る',
-  'Sent the request again.': '申し込みをもう一度送りました。',
-  'Recent invite links': '最近作った招待リンク',
-  'Made {at}: not opened yet': '{at} に作成：まだ誰も開いていません',
-  'Made {at}: expired, never opened': '{at} に作成：開かれないまま期限切れ',
-  'Made {at}: {list}': '{at} に作成：{list}',
+  'Send the request again': 'もう一度送る',
+  'Sent the request again.': 'もう一度送りました。',
+  'Connected through your link': 'あなたのリンクからつながった方',
   '{name} (connected)': '{name}（つながりました）',
   '{name} (waiting for your approval)': '{name}（あなたの承認待ち）',
   '{name} (released)': '{name}（解いた縁）',
@@ -69,9 +66,9 @@ refreshAuto();
 function awaitingCard(P, pairId) {
   if (!P.awaiting) return null;
   const c = el('div', 'card2'); c.style.borderColor = '#f2c38b'; c.style.background = '#fff8ef';
-  const h = el('h4'); h.textContent = tf('Waiting for {name} to approve you', { name: P.label || pairId }); c.append(h);
+  const h = el('h4'); h.textContent = tf('Not yet received by {name}', { name: P.label || pairId }); c.append(h);
   const d = el('div'); d.style.cssText = 'font-size:12.5px;line-height:1.85;color:var(--muted)';
-  d.textContent = P.awaiting.sent ? tf('You sent a connection request at {at}. Until they approve it, only your side has this bond, and your letters wait on the relay. If they do not seem to have it, send it again.', { at: ts(P.awaiting.resent_at || P.awaiting.since) })
+  d.textContent = P.awaiting.sent ? tf('You connected at {at}. Until their bump receives it, only your side has this bond, and your letters wait on the relay. If this stays for a long time, send it again.', { at: ts(P.awaiting.resent_at || P.awaiting.since) })
     : t('The request could not be sent. Send it again.');
   if (!P.awaiting.sent) d.style.color = 'var(--red)';
   const b = el('button', 'btn apply'); b.style.cssText = 'margin-top:10px;padding:9px 15px;font-size:13px;min-width:0'; b.textContent = t('Send the request again');
@@ -79,20 +76,16 @@ function awaitingCard(P, pairId) {
   c.append(d, b); return c;
 }
 
-// --- 「つながる」の小窓：最近の招待リンクの様子 ---
+// --- 「つながる」の小窓：自分のリンクからつながった方 ---
 async function renderRecentInvites() {
   const box = $('recentInv'); if (!box) return; box.textContent = '';
-  let list = []; try { list = await (await fetch('/api/invites/recent')).json(); } catch { return; }
-  list = list.filter((l) => l.expired || l.used.length);   // 今開いている作りたてのリンクは上に出ているので省く
-  if (!list.length) return;
-  const h = el('div', 'ilabel'); h.style.marginTop = '14px'; h.textContent = t('Recent invite links'); box.append(h);
-  list.forEach((l) => {
-    const r = el('div', 'exp'); r.style.margin = '2px 0';
-    const names = l.used.map((u) => tf(u.state === 'connected' ? '{name} (connected)' : u.state === 'pending' ? '{name} (waiting for your approval)' : '{name} (released)', { name: u.name }));
-    r.textContent = names.length ? tf('Made {at}: {list}', { at: ts(l.created_at), list: names.join('、') })
-      : tf(l.expired ? 'Made {at}: expired, never opened' : 'Made {at}: not opened yet', { at: ts(l.created_at) });
-    box.append(r);
-  });
+  let d = {}; try { d = await (await fetch('/api/invites/recent')).json(); } catch { return; }
+  const used = Array.isArray(d.used) ? d.used : [];
+  if (!used.length) return;
+  const h = el('div', 'ilabel'); h.style.marginTop = '14px'; h.textContent = t('Connected through your link'); box.append(h);
+  const r = el('div', 'exp'); r.style.margin = '2px 0';
+  r.textContent = used.map((u) => tf(u.state === 'connected' ? '{name} (connected)' : u.state === 'pending' ? '{name} (waiting for your approval)' : '{name} (released)', { name: u.name })).join('、');
+  box.append(r);
 }
 { const orig = makeInvite; makeInvite = async (...a) => { await orig(...a); renderRecentInvites(); }; }
 

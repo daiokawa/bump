@@ -55,19 +55,15 @@ function collectChannels(){const out=[];CH_PRESETS.forEach(p=>{const cb=$('ch_'+
 // 照会ログ（別経路で連絡しに行った過去の行為）。「確認済み」等の状態は出さない。
 
 let invTimer=null,qrLoaded=false,lastInv=null;
-// まだ1分以上使える招待リンクがあれば、それをそのまま見せる（開くたびに作ると、使われない
-// 期限切れのリンクが増えていた）。届くまでは古いリンクを見せず、コピーもさせない（期限切れを写さない）。
+// 自分のリンク（期限なし・何度でも使える）。開くたびに同じ合言葉のリンクが出る。
 async function makeInvite(fresh){
   const box=$('inviteLink'),cp=$('copyBtn'),ex=$('inviteExp');clearInterval(invTimer);
   box.value=t('Making a link…');cp.disabled=true;ex.textContent='';$('reInvite').style.display='none';
-  let inv=(!fresh&&lastInv&&Date.parse(lastInv.expires_at)-Date.now()>60000)?lastInv:null;
+  let inv=(!fresh&&lastInv)?lastInv:null;
   if(!inv){try{const r=await fetch('/api/invite');if(!r.ok)throw new Error('HTTP '+r.status);inv=lastInv=await r.json();}
     catch(e){box.value='';ex.textContent=tf('Could not make a link: {msg}',{msg:e.message});$('reInvite').style.display='';return;}}
   box.value=location.origin+'/join#i='+inv.token;cp.disabled=false;$('shareBtn').disabled=false;
-  const tick=()=>{const s=Math.max(0,Math.round((Date.parse(inv.expires_at)-Date.now())/1000));
-    if(s>0){ex.textContent=tf('Valid for {m}:{s}. When they open it, you are connected automatically within about a minute.',{m:Math.floor(s/60),s:String(s%60).padStart(2,'0')});return;}
-    clearInterval(invTimer);ex.textContent=t('This link has expired.');cp.disabled=true;$('shareBtn').disabled=true;$('reInvite').style.display='';};
-  tick();invTimer=setInterval(tick,1000);
+  ex.textContent=t('This is your own link. It has no time limit and anyone you send it to can use it. When they open it, you are connected.');
 }
 $('add').onclick=()=>{$('connScrim').classList.add('on');$('inviteLink').value='';qrLoaded=false;$('qrSection').style.display='none';$('toggleQR').textContent=t('Connect in person with QR ▾');showPaste(false);};
 $('reInvite').onclick=()=>makeInvite(true);
@@ -75,7 +71,7 @@ $('reInvite').onclick=()=>makeInvite(true);
 // 使えなければ出さない（コピーだけ）。渡すのはリンクと一言だけ。
 if(navigator.share)$('shareBtn').style.display='';
 $('shareBtn').onclick=async()=>{const u=$('inviteLink').value;if(!u||$('copyBtn').disabled)return;
-  try{await navigator.share({title:'bump',text:t('An invite to connect on bump (valid for 10 minutes):'),url:u});}
+  try{await navigator.share({title:'bump',text:t('An invite to connect on bump:'),url:u});}
   catch(e){if(e&&e.name!=='AbortError')toast(tf('Could not share: {msg}',{msg:e.message}),'err');}};
 $('copyBtn').onclick=async()=>{try{await navigator.clipboard.writeText($('inviteLink').value);}catch(e){$('inviteLink').select();document.execCommand('copy');}toast(t('✓ Copied'));};
 $('toggleQR').onclick=async()=>{const s=$('qrSection');const showing=s.style.display!=='none';s.style.display=showing?'none':'block';$('toggleQR').textContent=showing?t('Connect in person with QR ▾'):t('Connect in person with QR ▴');

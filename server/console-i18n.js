@@ -203,6 +203,8 @@ const I18N_JA = {
  "Other": "その他",
  "Link / ID": "リンク／ID",
  "Valid for {m}:{s}. When they open it, you are connected automatically within about a minute.": "残り {m}:{s} 有効。相手が開くと、合言葉が合っていれば1分ほどで自動でつながります。",
+ "This is your own link. It has no time limit and anyone you send it to can use it. When they open it, you are connected.": "あなたのリンクです。期限はなく、何人に送っても使えます。相手が開くと、その場でつながります。",
+ "An invite to connect on bump:": "bump でつながるための招待です：",
  "Expired. Close and reopen.": "期限切れ。開き直してください。",
  "Copied": "済",
  "Copy": "コピー",

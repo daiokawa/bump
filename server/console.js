@@ -224,7 +224,7 @@ function renderList(){
       // 次にすることだけを出す：まだの手紙の数／相手の承認待ち。どちらも無ければ何も出さない。
       const r2=el('div','r2');if(p.todo){const s2=el('span');s2.style.cssText='color:var(--blue);font-weight:700';s2.textContent=tf('{n} to handle',{n:p.todo});r2.append(s2);}
       if(p.category==='report'){const s3=el('span');s3.textContent=t('Automatic reports');r2.append(s3);}
-      if(p.awaiting){const w=el('span');w.style.cssText='color:#c05621;font-weight:700';w.textContent=t('Waiting for them to approve');r2.append(w);}  // 片側だけの縁
+      if(p.awaiting){const w=el('span');w.style.cssText='color:#c05621;font-weight:700';w.textContent=t('Not received on their side yet');r2.append(w);}  // 片側だけの縁
       g.append(r1,r2);row.append(av,g);L.append(row);
     });
   }else{
