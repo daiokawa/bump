@@ -10,7 +10,7 @@ Object.assign(I18N_JA, {
   'Through your invite link': '招待リンクの合言葉が合いました',
   'Through the package you handed over': '渡したパッケージの合言葉が合いました',
   '⚠ Another device also used the same link. If you do not know this person, release the bond.': '⚠ 同じリンクを別の端末も使っています。心当たりがなければ、縁を解いてください。',
-  'I know them': '心当たりがある',
+  'Accept': '承認する',
   'I do not know them': '心当たりがない',
   'Release the bond with {name} and block them? Their letters so far stay in your history.': '{name} さんとの縁を解いて、ブロックしますか？これまでの手紙は履歴に残ります。',
   'Release and block': '解いてブロックする',
@@ -52,7 +52,7 @@ async function refreshAuto() {
       try { await postJson('/api/auto/undo', { pair: a.pair }); toast(t('Released and blocked.')); } catch (e) { toast(e.message, 'err'); }
       refreshAuto(); loadList(); renderMain();
     };
-    const ok = el('button', 'pend-ok'); ok.style.background = 'var(--green)'; ok.textContent = t('I know them');
+    const ok = el('button', 'pend-ok'); ok.style.background = 'var(--green)'; ok.textContent = t('Accept');
     ok.onclick = async () => { ok.disabled = true; try { await postJson('/api/auto/ok', { pair: a.pair }); } catch {} refreshAuto(); };
     btns.append(no, ok); row.append(btns); box.append(row);
   });
