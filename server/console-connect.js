@@ -15,7 +15,7 @@ Object.assign(I18N_JA, {
   'Release the bond with {name} and block them? Their letters so far stay in your history.': '{name} さんとの縁を解いて、ブロックしますか？これまでの手紙は履歴に残ります。',
   'Release and block': '解いてブロックする',
   'Released and blocked.': '縁を解いて、ブロックしました。',
-  'Not received on their side yet': '相手側にまだ届いていません',
+  'Requested': '申請中',
   'Not yet received by {name}': '{name} さんの bump にまだ届いていません',
   'You connected at {at}. Until their bump receives it, only your side has this bond, and your letters wait on the relay. If this stays for a long time, send it again.': '{at} につながりを送りました。相手の bump が受け取るまでは、この縁はこちら側にしかなく、送った手紙は中継で待っています。長くこのままなら、もう一度送ってください。',
   'The request could not be sent. Send it again.': '申し込みを送れませんでした。もう一度送ってください。',
@@ -62,9 +62,13 @@ async function refreshAuto() {
 refreshAuto();
 
 // --- こちらから申し込んで、相手の承認待ちの縁 ---
-// 連絡先の詳細（console.js の pair の画面）から呼ばれる。承認待ちでなければ何も返さない。
+// 連絡先の詳細（console.js の pair の画面）から呼ばれる。普段は名前の横の「申請中」だけを出し、
+// 送れなかった時と、送ってから1日たっても相手が受け取らない時だけ、この案内と「もう一度送る」を出す。
+const AWAIT_NUDGE_MS = 24 * 3600 * 1000;
 function awaitingCard(P, pairId) {
   if (!P.awaiting) return null;
+  const last = Date.parse(P.awaiting.resent_at || P.awaiting.since) || 0;
+  if (P.awaiting.sent && Date.now() - last < AWAIT_NUDGE_MS) return null;
   const c = el('div', 'card2'); c.style.borderColor = '#f2c38b'; c.style.background = '#fff8ef';
   const h = el('h4'); h.textContent = tf('Not yet received by {name}', { name: P.label || pairId }); c.append(h);
   const d = el('div'); d.style.cssText = 'font-size:12.5px;line-height:1.85;color:var(--muted)';

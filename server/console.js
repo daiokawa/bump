@@ -224,7 +224,7 @@ function renderList(){
       // 次にすることだけを出す：まだの手紙の数／相手の承認待ち。どちらも無ければ何も出さない。
       const r2=el('div','r2');if(p.todo){const s2=el('span');s2.style.cssText='color:var(--blue);font-weight:700';s2.textContent=tf('{n} to handle',{n:p.todo});r2.append(s2);}
       if(p.category==='report'){const s3=el('span');s3.textContent=t('Automatic reports');r2.append(s3);}
-      if(p.awaiting){const w=el('span');w.style.cssText='color:#c05621;font-weight:700';w.textContent=t('Not received on their side yet');r2.append(w);}  // 片側だけの縁
+      if(p.awaiting){const w=el('span');w.style.cssText='color:#c05621;font-size:11px;font-weight:400;margin-left:6px';w.textContent=t('Requested');n.append(w);}  // 片側だけの縁：名前の横に小さく
       g.append(r1,r2);row.append(av,g);L.append(row);
     });
   }else{
@@ -365,7 +365,7 @@ async function renderMain(){
     const p=cache.pairs.find(x=>x.id===sel.pair)||{};
     if(imgOk(p.banner)){const bn=el('div','detail-banner');const im=el('img');im.src=p.banner;bn.append(im);M.append(bn);}
     const av=avaInto(el('div','m-ava'),{avatar:p.avatar,icon:p.icon,text:ini(p.label,sel.pair)});av.style.background=color(sel.pair);
-    M.append(mHead(av,(p.label||nm(sel.pair)),pairMeta(P,p)));
+    M.append(mHead(av,(p.label||nm(sel.pair)),pairMeta(P,p),P.awaiting?t('Requested'):''));
     const body=el('div','m-body');{const aw=typeof awaitingCard==='function'?awaitingCard(P,sel.pair):null;if(aw)body.append(aw);}
     // やり取り履歴（日付ごと・10件ずつ・最新ページから遡る）＝voice-code版と同じ見せ方。
     const msgsAll=P.messages||[];

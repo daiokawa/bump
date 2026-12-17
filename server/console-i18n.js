@@ -318,7 +318,8 @@ const LANG = (() => {
   return /^ja/i.test(navigator.language || '') ? 'ja' : 'en';
 })();
 function t(s) { return LANG === 'ja' ? (I18N_JA[s] || s) : s; }
-function tf(s, vars) { let o = t(s); for (const k in vars) o = o.split('{' + k + '}').join(vars[k]); return o; }
+// 値がすでに敬称で終わる時（例：「大川弘一さん」）は、訳文の「さん」を重ねない。
+function tf(s, vars) { let o = t(s); for (const k in vars) { const v = String(vars[k] ?? ''); if (/(さん|様|さま|氏|殿|ちゃん|くん|君)$/.test(v)) o = o.split('{' + k + '} さん').join(v).split('{' + k + '}さん').join(v); o = o.split('{' + k + '}').join(vars[k]); } return o; }
 // Static HTML: elements carry data-ja / data-ja-placeholder / data-ja-title with the Japanese text.
 document.addEventListener('DOMContentLoaded', () => {
   document.documentElement.lang = LANG;

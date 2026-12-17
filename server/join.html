@@ -58,7 +58,7 @@ const JADICT={
   'They are in your list. You can now exchange letters.':'相手を連絡先に追加しました。これで手紙をやり取りできます。',
 };
 const t=s=>JA?(JADICT[s]||s):s;
-const tf=(s,v)=>{let o=t(s);for(const k in v)o=o.split('{'+k+'}').join(v[k]);return o;};
+const tf=(s,v)=>{let o=t(s);for(const k in v){const x=String(v[k]??'');if(/(さん|様|さま|氏|殿|ちゃん|くん|君)$/.test(x))o=o.split('{'+k+'} さん').join(x).split('{'+k+'}さん').join(x);o=o.split('{'+k+'}').join(v[k]);}return o;};  // 敬称つきの名前に「さん」を重ねない
 const el=(t,c)=>{const n=document.createElement(t);if(c)n.className=c;return n;};
 function show(nodes){const b=document.getElementById('box');b.textContent='';nodes.forEach(n=>n&&b.append(n));}
 function fail(msg){
