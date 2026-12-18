@@ -243,8 +243,11 @@ function renderList(){
 // 何への返事か（↩ 元の手紙の冒頭1行）。re の無い旧版からのひとことは推定なので「たぶん」と控えめに。
 function replyLine(r){if(!r||!r.line)return null;const d=el('div','reline'+(r.guessed?' guess':''));d.textContent=r.guessed?tf('↩ Probably re: {line}',{line:r.line}):tf('↩ {line}',{line:r.line});return d;}
 function mainEmpty(emoji,big,sub){const m=$('main');m.textContent='';const e=el('div','m-empty');const em=el('div','emoji');em.textContent=emoji;const b=el('div','big');b.textContent=big;const s=el('div');s.textContent=sub;e.append(em,b,s);m.append(e);}
+// 描き直しが重なった時（届いた知らせと選び直しがほぼ同時など）、古い方の続きは捨てる。
+// 待ちの途中で別の描き直しが始まると、操作ボタンの段が二重に付いたため（2026-12-18）。
+let renderGen=0;
 async function renderMain(){
-  const M=$('main');
+  const M=$('main');const gen=++renderGen;
   if(!sel){
     if(section==='inbox')return mainEmpty('📭',t('Pick a message'),t('When a new message arrives, it shows on the left. Pick one to read the full text here.'));
     if(section==='pairs')return mainEmpty('🤝',t('Pick a contact'),t("Details for the people you're connected with show here."));
@@ -323,6 +326,8 @@ async function renderMain(){
   }
   if(sel.type==='inbox'){
     const L=await (await fetch('/api/letter?pair='+encodeURIComponent(sel.pair)+'&id='+encodeURIComponent(sel.id))).json();
+    const acts=await letterActions(sel,L);
+    if(gen!==renderGen)return;
     M.textContent='';
     const av=avaInto(el('div','m-ava'),{avatar:sel.avatar,icon:sel.icon,text:ini(sel.label,sel.pair)});av.style.background=color(sel.pair);
     const iStat=letterState(sel);
@@ -358,9 +363,10 @@ async function renderMain(){
     });
     body.append(qr);
     M.append(body);
-    M.append(await letterActions(sel,L));
+    M.append(acts);
   }else if(sel.type==='pair'){
     const P=await (await fetch('/api/pair?id='+encodeURIComponent(sel.pair))).json();
+    if(gen!==renderGen)return;
     M.textContent='';
     const p=cache.pairs.find(x=>x.id===sel.pair)||{};
     if(imgOk(p.banner)){const bn=el('div','detail-banner');const im=el('img');im.src=p.banner;bn.append(im);M.append(bn);}
