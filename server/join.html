@@ -119,7 +119,12 @@ function askName(inviter){return new Promise((resolve)=>{
   const h=el('h1'),s=el('div','sub');
   // 「つながっています」「申し込みを送りました」「送れませんでした」を分けて出す。リンク・QRから来た初めての
   // 申し込みは、相手が一度承認してからつながる（2026-12-21）。
-  if(r.already){
+  if(r.awaiting){
+    h.textContent=r.requested?tf('Request sent to {name}',{name:inviter}):t('Not connected yet');
+    s.textContent=r.requested?tf('You are connected once {name} approves. Letters you send before then are delivered at that point.',{name:inviter})
+      :t('Could not send the request. Open bump and press "Send the request again" on their contact.');
+    if(!r.requested)s.className='sub err';
+  }else if(r.already){
     h.textContent=tf('Already connected with {name}',{name:inviter});s.textContent=t('Your bump still has this contact.')+(r.requested?' '+t('If they had removed you, they will get a new request.'):'');
   }else if(bundle.invite_link){
     h.textContent=r.requested?tf('Request sent to {name}',{name:inviter}):t('Not connected yet');   // 送れなかった時に「つながりました」と出さない

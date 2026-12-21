@@ -124,10 +124,12 @@ async function requestTo(bundle, pairId, token, relays) {
 // 「相手の承認待ち」の印を、読み直してから書き足す。since が同じ印がまだ残っている時だけ（外れていたら何もしない）。
 async function updateAwaiting(pairId, since, patch) {
   if (!since) return;
-  let cur; try { cur = await readPeer(pairId); } catch { return; }
-  if (!cur.awaiting || cur.awaiting.since !== since) return;
-  cur.awaiting = { ...cur.awaiting, ...patch };
-  await writePeer(pairId, cur);
+  await withBondLock(async () => {   // 受領で印を外す処理（exchange.js）と同じロック
+    let cur; try { cur = await readPeer(pairId); } catch { return; }
+    if (!cur.awaiting || cur.awaiting.since !== since) return;
+    cur.awaiting = { ...cur.awaiting, ...patch };
+    await writePeer(pairId, cur);
+  });
 }
 async function body(req) { let s = ''; for await (const c of req) s += c; try { return JSON.parse(s || '{}'); } catch { return {}; } }
 const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
@@ -232,21 +234,23 @@ const server = createServer(async (req, res) => {
       const b = await body(req);
       const list = await readAuto();
       // 通知ごと（縁と時刻）で選ぶ。縁の名前だけだと、同じ縁の古い通知を取り違える
+      // 解く時は、どの知らせを見て押したか（時刻）を必ず受け取る。縁の名前だけでは選ばない
+      if (url.pathname === '/api/auto/undo' && !b.at) return json(res, 400, { error: 'at required' });
       const a = list.find((x) => x.pair === b.pair && !x.seen && (!b.at || x.at === b.at));
       if (!a) return json(res, 404, { error: 'not found' });
       if (url.pathname === '/api/auto/undo') {
-        let peer = null; try { peer = await readPeer(a.pair); } catch {}
         // 解くのは、今の縁がこの知らせの自動接続でできたものだと分かる時だけ（縁と知らせに同じ時刻を書いている）。
-        // 以前からの縁・後から結び直した縁・対応の分からない古い知らせでは解かない（2026-12-21）
-        if (!peer || peer.device_id !== a.device_id || !peer.auto_connected || peer.auto_connected.at !== a.at) {
-          return json(res, 409, { error: t('This notice could not be matched to the current bond, so nothing was removed. To remove the bond, use the contact\'s screen.') });
-        }
-        {
+        // 以前からの縁・後から結び直した縁・対応の分からない古い知らせでは解かない（2026-12-21）。読みから削除までロックの中で
+        const done = await withBondLock(async () => {
+          let peer = null; try { peer = await readPeer(a.pair); } catch {}
+          if (!peer || peer.device_id !== a.device_id || !peer.auto_connected || peer.auto_connected.at !== a.at) return false;
           const base = pairPaths(a.pair).base;
           for (const f of ['peer.json', 'cursor.json', 'seen.json', 'opened.json', 'triage.json', 'screen.json', 'inquiry.json', 'sent-status.json', 'handed.json'])
             await rm(join(base, f), { force: true });
           await logEvent(a.pair, { type: 'released', peer: a.device_id, reason: 'auto-connect undone' }, now()).catch(() => {});
-        }
+          return true;
+        });
+        if (!done) return json(res, 409, { error: t('This notice could not be matched to the current bond, so nothing was removed. To remove the bond, use the contact\'s screen.') });
         await blockDevice(a.device_id, a.name);
       }
       a.seen = true; await writeAuto(list);
@@ -258,14 +262,19 @@ const server = createServer(async (req, res) => {
       if (!id) return json(res, 400, { error: t('id required') });
       const base = pairPaths(id).base;
       if (!base.includes('/pairs/')) return json(res, 400, { error: 'bad id' }); // 保険
-      let peerDev; try { peerDev = await readPeer(id); } catch { return json(res, 404, { error: 'not found' }); }
-      if (b.purge) {
-        await rm(base, { recursive: true, force: true });   // 履歴もろとも
-      } else {
-        // 縁の証明（peer.json）と手元設定だけ消す。messages/log は残す。
-        for (const f of ['peer.json', 'cursor.json', 'seen.json', 'opened.json', 'triage.json', 'screen.json', 'inquiry.json', 'sent-status.json', 'handed.json'])
-          await rm(join(base, f), { force: true });
-      }
+      // 読みから削除までロックの中で（承認や結び直しと同時に走って、できたばかりの縁を消さないように）
+      const peerDev = await withBondLock(async () => {
+        let pd; try { pd = await readPeer(id); } catch { return null; }
+        if (b.purge) {
+          await rm(base, { recursive: true, force: true });   // 履歴もろとも
+        } else {
+          // 縁の証明（peer.json）と手元設定だけ消す。messages/log は残す。
+          for (const f of ['peer.json', 'cursor.json', 'seen.json', 'opened.json', 'triage.json', 'screen.json', 'inquiry.json', 'sent-status.json', 'handed.json'])
+            await rm(join(base, f), { force: true });
+        }
+        return pd;
+      });
+      if (!peerDev) return json(res, 404, { error: 'not found' });
       // ブロックも：リンクは何度でも使えるので、解いただけだと同じ相手がリンクから結び直せる。鍵ごと止める。
       if (b.block) await blockDevice(peerDev.device_id, peerDev.name);
       return json(res, 200, { unengaged: id, purged: !!b.purge, blocked: !!b.block });
@@ -291,7 +300,9 @@ const server = createServer(async (req, res) => {
     // 承認＝その場でengage（相手の公開鍵は申請に含まれ、署名検証済み）。縁の名前は人が付ける。
     if (url.pathname === '/api/pending/approve' && req.method === 'POST') {
       const b = await body(req);
-      const r = await approveRequest({ deviceId: String(b.device_id || ''), reqId: b.req_id ? String(b.req_id) : null, id: b.id, identity: await identity(), relayDir: RELAY, now });
+      // どの申し込みを見て承認したか（req_id）を必ず受け取る。無い・違う時は承認せず、一覧を読み直してもらう
+      if (!b.req_id) return json(res, 409, { error: t('A newer request arrived from the same device. Check the list again.'), changed: true });
+      const r = await approveRequest({ deviceId: String(b.device_id || ''), reqId: String(b.req_id), id: b.id, identity: await identity(), relayDir: RELAY, now });
       if (r.error === 'not_found') return json(res, 404, { error: 'not found' });
       if (r.error === 'changed') return json(res, 409, { error: t('A newer request arrived from the same device. Check the list again.'), changed: true });
       if (r.error === 'unreadable') return json(res, 409, { error: t('The saved contact file could not be read, so nothing was changed.') });
@@ -386,8 +397,9 @@ const server = createServer(async (req, res) => {
         const kp = known.peer;
         const requested = token ? await requestTo(bundle, known.id, token, kp.relays) : false;
         if (requested) await updateAwaiting(known.id, kp.awaiting && kp.awaiting.since, { token, sent: true, resent_at: now() });
-        // already＝こちらの手元に縁があること（相手の側の縁までは分からない）。requested＝申し込みを送れたか
-        return json(res, 200, { id: known.id, verified: kp.verified, confirmed: kp.confirmed_by, requested, already: true, awaiting: !!kp.awaiting });
+        // already＝こちらの手元に縁があり、相手の承認待ちでもないこと（相手の側の縁までは分からない）。
+        // まだ相手の承認待ちなら already は付けず awaiting を返す。requested＝申し込みを送れたか
+        return json(res, 200, { id: known.id, verified: kp.verified, confirmed: kp.confirmed_by, requested, already: !kp.awaiting, awaiting: !!kp.awaiting });
       }
       // 縁の名前は相手の名乗りで（pair-xxxx だと、手元のAIが相手の名前で送れなかった 2026-11-28）。
       const id = String(b.id || '').trim() || await pairNameFor(bundle.name, bundle.device_id);
