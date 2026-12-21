@@ -60,7 +60,7 @@ async function refreshAuto() {
     };
     const ok = el('button', 'pend-ok'); ok.style.background = 'var(--green)'; ok.textContent = t('Got it');
     ok.onclick = async () => { ok.disabled = true; try { await postJson('/api/auto/ok', { pair: a.pair, at: a.at }); } catch {} refreshAuto(); };
-    btns.append(no, ok); row.append(btns); box.append(row);
+    if (a.undoable) btns.append(no); btns.append(ok); row.append(btns); box.append(row);   // 対応が確かめられない知らせは「確認しました」だけ
   });
 }
 // 申し込みの欄を描き直すたびに、自動でつながった欄も描き直す（同じ周期で十分）。

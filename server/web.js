@@ -38,6 +38,7 @@ const { staleMcp } = await import('../lib/stale-mcp.js');
 const { appVersion } = await import('../lib/version.js');
 const { approveRequest, autoApprovePending, readAuto, writeAuto } = await import('../lib/approve.js');
 const { pairNameFor, findPeerByDevice } = await import('../lib/resolve.js');
+const { withBondLock } = await import('../lib/bondlock.js');
 const { receiveConnectRequests, listPending, readPending, dropPending, sendConnectRequest,
   readBlocked, blockDevice, unblockDevice } = await import('../lib/connect.js');
 const { matchInvite, markInviteUsed, inviteConflict, myLinkToken, resetMyLink, linkClaims, myLinkClaims } = await import('../lib/invite.js');
@@ -112,15 +113,21 @@ function hostIsSelf(req) {
   return !!m && isSelf(m[1].toLowerCase(), m[2]);
 }
 
-// この端末との縁が、自動でつながった時刻（at）より前から結ばれていたか（監査ログの engaged を見る）。
-// 同じ処理の中で書いた engaged と区別するため、1分より前のものだけ数える。
-async function engagedBefore(pairId, deviceId, at) {
-  const limit = Date.parse(at) - 60000;
-  let text = ''; try { text = await readFile(pairPaths(pairId).log, 'utf8'); } catch { return false; }
-  return text.split('\n').some((line) => {
-    let e; try { e = JSON.parse(line); } catch { return false; }
-    return (e.type === 'engaged' || e.type === 'paired-verified') && e.peer === deviceId && Date.parse(e.ts) < limit;
-  });
+// 招いた側へ接続を申し込む。送れたら true。
+async function requestTo(bundle, pairId, token, relays) {
+  try { const prof = await readProfile(); const rl = cleanRelays(bundle.relays);
+    await sendConnectRequest({ identity: await identity(), toDeviceId: bundle.device_id, name: String(prof.name || '').trim(),
+      token, relayDir: RELAY, now, relays: rl.length ? rl : relays });
+    return true;
+  } catch (e) { warn(t('receiving connect requests'), e); return false; }
+}
+// 「相手の承認待ち」の印を、読み直してから書き足す。since が同じ印がまだ残っている時だけ（外れていたら何もしない）。
+async function updateAwaiting(pairId, since, patch) {
+  if (!since) return;
+  let cur; try { cur = await readPeer(pairId); } catch { return; }
+  if (!cur.awaiting || cur.awaiting.since !== since) return;
+  cur.awaiting = { ...cur.awaiting, ...patch };
+  await writePeer(pairId, cur);
 }
 async function body(req) { let s = ''; for await (const c of req) s += c; try { return JSON.parse(s || '{}'); } catch { return {}; } }
 const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
@@ -212,7 +219,12 @@ const server = createServer(async (req, res) => {
     // 使っていたら conflict を付けて出す（どちらかは招待した本人ではない）。
     if (url.pathname === '/api/auto' && req.method === 'GET') {
       const list = (await readAuto()).filter((a) => !a.seen);
-      for (const a of list) a.conflict = a.link_at ? (await linkClaims(a.link_at)).some((d) => d !== a.device_id) : false;
+      for (const a of list) {
+        a.conflict = a.link_at ? (await linkClaims(a.link_at)).some((d) => d !== a.device_id) : false;
+        // 「心当たりがない（解く）」を出せるのは、今の縁がこの知らせの自動接続でできたと分かる時だけ
+        let peer = null; try { peer = await readPeer(a.pair); } catch {}
+        a.undoable = !!(peer && peer.device_id === a.device_id && peer.auto_connected && peer.auto_connected.at === a.at);
+      }
       return json(res, 200, list);
     }
     // 「見た」（心当たりがある）／「解く」（心当たりがない＝縁を解いてブロック。履歴は残す）。
@@ -224,12 +236,12 @@ const server = createServer(async (req, res) => {
       if (!a) return json(res, 404, { error: 'not found' });
       if (url.pathname === '/api/auto/undo') {
         let peer = null; try { peer = await readPeer(a.pair); } catch {}
-        // 自動でつながる前からあった縁（結び直し）は解かない。心当たりがなくても、以前からの相手の
-        // 履歴・既読を消してブロックしてしまうため（2026-12-21 astra 指摘）
-        if (peer && peer.device_id === a.device_id && await engagedBefore(a.pair, a.device_id, a.at)) {
-          return json(res, 409, { error: t('This contact was connected before this notice, so it was not removed. To remove it, use the contact\'s screen.') });
+        // 解くのは、今の縁がこの知らせの自動接続でできたものだと分かる時だけ（縁と知らせに同じ時刻を書いている）。
+        // 以前からの縁・後から結び直した縁・対応の分からない古い知らせでは解かない（2026-12-21）
+        if (!peer || peer.device_id !== a.device_id || !peer.auto_connected || peer.auto_connected.at !== a.at) {
+          return json(res, 409, { error: t('This notice could not be matched to the current bond, so nothing was removed. To remove the bond, use the contact\'s screen.') });
         }
-        if (peer && peer.device_id === a.device_id) {
+        {
           const base = pairPaths(a.pair).base;
           for (const f of ['peer.json', 'cursor.json', 'seen.json', 'opened.json', 'triage.json', 'screen.json', 'inquiry.json', 'sent-status.json', 'handed.json'])
             await rm(join(base, f), { force: true });
@@ -279,8 +291,9 @@ const server = createServer(async (req, res) => {
     // 承認＝その場でengage（相手の公開鍵は申請に含まれ、署名検証済み）。縁の名前は人が付ける。
     if (url.pathname === '/api/pending/approve' && req.method === 'POST') {
       const b = await body(req);
-      const r = await approveRequest({ deviceId: String(b.device_id || ''), id: b.id, identity: await identity(), relayDir: RELAY, now });
+      const r = await approveRequest({ deviceId: String(b.device_id || ''), reqId: b.req_id ? String(b.req_id) : null, id: b.id, identity: await identity(), relayDir: RELAY, now });
       if (r.error === 'not_found') return json(res, 404, { error: 'not found' });
+      if (r.error === 'changed') return json(res, 409, { error: t('A newer request arrived from the same device. Check the list again.'), changed: true });
       if (r.error === 'unreadable') return json(res, 409, { error: t('The saved contact file could not be read, so nothing was changed.') });
       if (r.error === 'key_changed') return json(res, 409, { error: keyChangedMsg(contactLabel(r.id, r.existing.name, r.existing.alias, r.existing.ai))
         + t(' (If this is someone else, approve under a different name.)') });
@@ -361,61 +374,54 @@ const server = createServer(async (req, res) => {
       const bundle = typeof b.bundle === 'string' ? JSON.parse(b.bundle) : b.bundle;
       const chk = verifyBundle(bundle, now());
       if (!chk.ok) return json(res, 400, { error: chk.reason });
-      // もうつながっている相手のリンク・QRを開き直した時（端末IDで引く。名前は変えられるため）。
+      // もうつながっている相手のリンク・QRを開き直した時（端末IDで引く。名前は変えられるため。保存名を指定されても先に引く）。
       // 鍵が2本とも同じなら縁は作り直さない（表示名・画像・確認の記録をそのまま残す）。申し込みは黙って
       // 送り直す：相手にも縁があれば相手の側で黙って片付き、相手が縁を解いていた時だけ承認に出る。
       // 鍵が違えば既にある縁に触れず断る。
-      const known = b.id ? null : await findPeerByDevice(bundle.device_id);
+      const known = await findPeerByDevice(bundle.device_id);
       if (known && pubkeysChanged(known.peer, bundle))
         return json(res, 409, { error: keyChangedMsg(contactLabel(known.id, known.peer.name, known.peer.alias, known.peer.ai)), key_changed: true });
+      const token = typeof bundle.invite_link === 'string' && bundle.invite_link ? bundle.invite_link : '';
       if (known) {
         const kp = known.peer;
-        let requested = false;
-        if (typeof bundle.invite_link === 'string' && bundle.invite_link) {
-          try { const prof = await readProfile(); const rl = cleanRelays(bundle.relays);
-            await sendConnectRequest({ identity: await identity(), toDeviceId: bundle.device_id, name: String(prof.name || '').trim(),
-              token: bundle.invite_link, relayDir: RELAY, now, relays: rl.length ? rl : kp.relays });
-            requested = true; } catch (e) { warn(t('receiving connect requests'), e); }
-          if (kp.awaiting) {
-            kp.awaiting = { ...kp.awaiting, token: bundle.invite_link, sent: requested || kp.awaiting.sent, resent_at: now() };
-            await writePeer(known.id, kp);
-          }
-        }
-        return json(res, 200, { id: known.id, verified: kp.verified, confirmed: kp.confirmed_by, requested, already: !kp.awaiting, awaiting: !!kp.awaiting });
+        const requested = token ? await requestTo(bundle, known.id, token, kp.relays) : false;
+        if (requested) await updateAwaiting(known.id, kp.awaiting && kp.awaiting.since, { token, sent: true, resent_at: now() });
+        // already＝こちらの手元に縁があること（相手の側の縁までは分からない）。requested＝申し込みを送れたか
+        return json(res, 200, { id: known.id, verified: kp.verified, confirmed: kp.confirmed_by, requested, already: true, awaiting: !!kp.awaiting });
       }
       // 縁の名前は相手の名乗りで（pair-xxxx だと、手元のAIが相手の名前で送れなかった 2026-11-28）。
       const id = String(b.id || '').trim() || await pairNameFor(bundle.name, bundle.device_id);
-      // 既存peerの鍵変更はブロック（再Engage扱い）＝codexレビュー。
-      let ex = null;
-      try {
-        ex = await readPeer(id);
-        if (ex.ed25519_pub !== bundle.ed25519_pub || ex.x25519_pub !== bundle.x25519_pub)
-          return json(res, 409, { error: keyChangedMsg(contactLabel(id, ex.name, ex.alias, ex.ai)), key_changed: true });
-      } catch {}
-      await ensurePair(id);
-      const peer = engagePeer({ pairId: id, bundle });
-      peer.engaged_at = now();
-      peer.name = String(bundle.name || '').trim().slice(0, 40); peer.icon = bundle.icon || ''; peer.avatar = safeImage(bundle.avatar, AVATAR_MAX); peer.banner = safeImage(bundle.banner, BANNER_MAX); peer.links = bundle.links || ''; peer.channels = sanitizeChannels(bundle.channels); // 相手の認証済みプロフィール
-      // 送り先＝招待に載っていた相手の中継（中継が違う二人でも届くように 2026-12-16）。自分の中継の一覧には足さない。
-      { const rl = cleanRelays(bundle.relays); if (rl.length) peer.relays = rl; else if (ex && ex.relays) peer.relays = ex.relays; }
-      markConfirmed(peer, b.via === 'camera' ? 'qr' : 'none', now()); // 直接スキャンのみ対面QR
-      carryLocalPeer(peer, ex);                      // 手元設定(表示名・可視化等)は再接続でも保全
-      carryConfirmation(peer, ex);
-      await writePeer(id, peer);
-      await logEvent(id, { type: peer.verified ? 'paired-verified' : 'engaged', peer: peer.device_id }, now());
-      // 招待リンク・QRを開いた側から、招待した側へ接続を申し込む（合言葉つき＝相手は承認なしで縁を結ぶ）。
+      const since = now();
+      const made = await withBondLock(async () => {
+        // 保存先に別の鍵の縁があれば断る（再Engage扱い＝codexレビュー）。読めない peer.json には書かない。
+        let ex = null; try { ex = await readPeer(id); } catch {}
+        if (!ex && await hasPeer(id)) return { status: 409, error: t('The saved contact file could not be read, so nothing was changed.') };
+        if (ex && pubkeysChanged(ex, bundle)) return { status: 409, error: keyChangedMsg(contactLabel(id, ex.name, ex.alias, ex.ai)), key_changed: true };
+        if (await findPeerByDevice(bundle.device_id)) return { status: 409, error: t('Already connected.') };   // ロックを待つ間に別の処理が結んだ
+        await ensurePair(id);
+        const peer = engagePeer({ pairId: id, bundle });
+        peer.engaged_at = since;
+        peer.name = String(bundle.name || '').trim().slice(0, 40); peer.icon = bundle.icon || ''; peer.avatar = safeImage(bundle.avatar, AVATAR_MAX); peer.banner = safeImage(bundle.banner, BANNER_MAX); peer.links = bundle.links || ''; peer.channels = sanitizeChannels(bundle.channels); // 相手の認証済みプロフィール
+        // 送り先＝招待に載っていた相手の中継（中継が違う二人でも届くように 2026-12-16）。自分の中継の一覧には足さない。
+        { const rl = cleanRelays(bundle.relays); if (rl.length) peer.relays = rl; else if (ex && ex.relays) peer.relays = ex.relays; }
+        markConfirmed(peer, b.via === 'camera' ? 'qr' : 'none', since); // 直接スキャンのみ対面QR
+        carryLocalPeer(peer, ex);                      // 手元設定(表示名・可視化等)は再接続でも保全
+        carryConfirmation(peer, ex);
+        // 相手の側ではまだ縁が無い（申し込みが承認されるまで）。送る前に印を保存しておき、送った結果は
+        // 印がまだ残っている時だけ書き足す（送る間に相手の受領が届いて外れた印を、書き戻して復活させない）。
+        if (token) peer.awaiting = { since, token, sent: false };
+        await writePeer(id, peer);
+        await logEvent(id, { type: peer.verified ? 'paired-verified' : 'engaged', peer: peer.device_id }, since);
+        return { peer };
+      });
+      if (!made.peer) return json(res, made.status, { error: made.error, ...(made.key_changed ? { key_changed: true } : {}) });
+      const peer = made.peer;
+      // 招待リンク・QRを開いた側から、招待した側へ接続を申し込む。招いた側が一度承認すると、相手の側にも縁ができる。
       // 先に申し込んでからプロフィールを送る（相手の側で縁ができる前の手紙は預かられ、縁ができたら届く）。
       let requested = false;
-      if (typeof bundle.invite_link === 'string' && bundle.invite_link) {
-        try { const prof = await readProfile();
-          await sendConnectRequest({ identity: await identity(), toDeviceId: bundle.device_id, name: String(prof.name || '').trim(),
-            token: bundle.invite_link, relayDir: RELAY, now, relays: peer.relays }); requested = true; }
-        catch (e) { warn(t('receiving connect requests'), e); }
-        // 相手の側ではまだ縁が無い（申し込みが承認されるまで）。それをこちらの画面に出し、届いていない
-        // 時はもう一度送れるようにする（中継で申し込みが落ちても、片側だけの縁に誰も気づかなかった 2026-11-28）。
-        // 相手から何か1通でも届けば、相手の側にも縁がある証拠なので外す（exchange.js の receiveInbox）。
-        peer.awaiting = { since: now(), token: bundle.invite_link, sent: requested };
-        await writePeer(id, peer);
+      if (token) {
+        requested = await requestTo(bundle, id, token, peer.relays);
+        if (requested) await updateAwaiting(id, since, { sent: true });
       }
       if (await replayStrays(id, bundle.device_id)) await receiveInbox({ identity: await identity(), peer, pairId: id, now }).catch(() => {});
       pushProfile(id); // つながった相手へ自分のプロフィールを届ける（鍵だけengageでも絵が出る）
@@ -430,8 +436,7 @@ const server = createServer(async (req, res) => {
       try { await sendConnectRequest({ identity: await identity(), toDeviceId: peer.device_id, name: String(prof.name || '').trim(),
         token: peer.awaiting.token, relayDir: RELAY, now, relays: peer.relays }); }
       catch (e) { return json(res, 502, { error: e.message }); }
-      peer.awaiting = { ...peer.awaiting, sent: true, resent_at: now() };
-      await writePeer(String(b.id), peer);
+      await updateAwaiting(String(b.id), peer.awaiting.since, { sent: true, resent_at: now() });
       return json(res, 200, { resent: true });
     }
     // この相手の"こちら側だけの呼び名"を設定/解除（空で相手の署名済み名に戻る）。

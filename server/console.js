@@ -298,7 +298,8 @@ async function renderMain(){
         try{await navigator.clipboard.writeText(msg);cp.textContent=t('✓ Copied');}catch{cp.textContent=t('Copy failed');}};
       c1.append(cp);
     }
-    body.append(c1);
+    // 自分のリンクから来て警告の無い申し込みは、上の「あなたの招待リンクから」の説明だけにする（一覧の一度押しと揃える）
+    if(!linkClean(p))body.append(c1);
     // 2) 申請に入っていたもの（生のまま）。名乗りも一言も相手が書いた値であって、こちらの保証ではない。
     const c2=el('div','card2');const h2=el('h4');h2.textContent=t('What came with the request');c2.append(h2);
     const kv=(k,v)=>{const r=el('div','kv');const kk=el('div','k');kk.textContent=k;const vv=el('div','v');vv.textContent=v;r.append(kk,vv);return r;};

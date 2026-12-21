@@ -55,7 +55,8 @@ const JADICT={
   'Request sent to {name}':'{name} さんに申し込みを送りました',
   'You are connected once {name} approves. Letters you send before then are delivered at that point.':'{name} さんが承認すると、つながります。それまでに送った手紙は、承認された時点で届きます。',
   'Already connected with {name}':'{name} さんとはもうつながっています',
-  'Nothing has changed. You can keep exchanging letters as before.':'何も変わっていません。これまでどおり手紙をやり取りできます。',
+  'Your bump still has this contact.':'こちらの bump にはつながりが残っています。',
+  'If they had removed you, they will get a new request.':'相手の側で縁が解かれていた時は、改めて申し込みが届きます。',
   'Your name and photo are shared with them.':'あなたの名前と写真が相手に届きます。',
   'Could not send the request. Open bump and press "Send the request again" on their contact.':'申し込みを送れませんでした。bump を開き、相手の連絡先の「申し込みをもう一度送る」を押してください。',
   'Connected':'つながりました',
@@ -119,7 +120,7 @@ function askName(inviter){return new Promise((resolve)=>{
   // 「つながっています」「申し込みを送りました」「送れませんでした」を分けて出す。リンク・QRから来た初めての
   // 申し込みは、相手が一度承認してからつながる（2026-12-21）。
   if(r.already){
-    h.textContent=tf('Already connected with {name}',{name:inviter});s.textContent=t('Nothing has changed. You can keep exchanging letters as before.');
+    h.textContent=tf('Already connected with {name}',{name:inviter});s.textContent=t('Your bump still has this contact.')+(r.requested?' '+t('If they had removed you, they will get a new request.'):'');
   }else if(bundle.invite_link){
     h.textContent=r.requested?tf('Request sent to {name}',{name:inviter}):t('Not connected yet');   // 送れなかった時に「つながりました」と出さない
     s.textContent=r.requested?tf('You are connected once {name} approves. Letters you send before then are delivered at that point.',{name:inviter})+' '+t('Your name and photo are shared with them.')

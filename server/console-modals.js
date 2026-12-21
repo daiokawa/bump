@@ -61,7 +61,8 @@ function pendingWarning(p){
   return '';
 }
 // 自分のリンク・QRから来て、警告が何も無い申し込み（一度押せば承認できる）。
-const linkClean=(p)=>!!(p.via_link&&p.via_link.fresh&&!p.invite&&!pendingWarning(p));
+// 名乗りが空のものは詳細へ回す（「名前なし」を一度押すだけでは判断できない）。
+const linkClean=(p)=>!!(p.via_link&&p.via_link.fresh&&!p.invite&&!pendingWarning(p)&&String(p.name||'').trim());
 // 同じ端末IDで鍵が違う申し込み。承認しても今の縁は変わらない（サーバーが断る）ので、承認のボタンを出さない。
 function keyConflictCard(p){
   if(!p.key_conflict)return null;
@@ -87,8 +88,8 @@ function keyChangedCard(p){
 // 承認の実行（縁ができる）。詳細画面からも確認ダイアログからも、通る道はここ1本。
 async function approvePending(p,name){
   const r=await (await fetch('/api/pending/approve',{method:'POST',headers:{'content-type':'application/json'},
-    body:JSON.stringify({device_id:p.device_id,id:(name||'').trim()||p.name||''})})).json();
-  if(r.error){alert(r.error);return false;}
+    body:JSON.stringify({device_id:p.device_id,req_id:p.req_id||'',id:(name||'').trim()||p.name||''})})).json();
+  if(r.error){alert(r.error);if(r.changed)refreshPending(true);return false;}   // 判断した後に同じ端末から新しい申し込みが来た
   return true;
 }
 function openApprove(p,after){
