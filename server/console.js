@@ -180,20 +180,21 @@ async function refreshPending(fresh){
     const row=el('div','pend-row'+(sel&&sel.type==='pending'&&sel.device_id===p.device_id?' sel':''));
     const n=el('div','pend-name');n.textContent=(p.name||t('No name'));
     row.append(n);
-    // 合言葉の照合結果だけ添える（申請に入っていた一言は詳細画面で出す）。
-    if(p.invite){const d=el('div','pend-sub');
-      if(p.invite.conflict){d.textContent=t('⚠ Same invite code from another device too');d.style.color='var(--red)';}
-      else{d.textContent=tf('✓ From the package handed to {name}',{name:p.invite.label});d.style.color='var(--green)';}
-      row.append(d);}
+    // 照合の結果だけ添える（申請に入っていた一言は詳細画面で出す）。警告は一覧にも出す（承認画面と同じ判定）。
+    const warnTxt=pendingWarning(p);
+    const sub=warnTxt||(p.invite?tf('✓ From the package handed to {name}',{name:p.invite.label}):p.via_link?t('From your invite link'):'');
+    if(sub){const d=el('div','pend-sub');d.textContent=sub;d.style.color=warnTxt?'var(--red)':p.invite?'var(--green)':'var(--muted)';row.append(d);}
     const btns=el('div','pend-btns');
     const see=el('button','pend-see');see.textContent=t('Review');
     see.onclick=()=>{sel={type:'pending',device_id:p.device_id};refreshPending();renderMain();};
     const ok=el('button','pend-ok');ok.textContent=t('Approve');
-    // 承認は必ず確認画面を通す（合言葉の照合結果を見せる）。押した瞬間に縁はできない。
-    ok.onclick=()=>openApprove(p,()=>{sel=null;refreshPending();loadList();renderMain();});
+    const after=()=>{sel=null;refreshPending();loadList();renderMain();};
+    // 自分のリンク・QRから来て警告の無い申し込みは、ここで一度押せば承認（2026-12-21。名前が見えていれば判断できる）。
+    // それ以外は確認画面を通す（番号の読み合わせ・合言葉の照合結果を見せる）。
+    ok.onclick=linkClean(p)?async()=>{ok.disabled=true;if(await approvePending(p,p.name))after();else ok.disabled=false;}:()=>openApprove(p,after);
     const no=el('button','pend-no');no.textContent=t('Decline');
     no.onclick=()=>rejectPending(p);
-    btns.append(see,ok,no);row.append(btns);box.append(row);
+    btns.append(see);if(!p.key_conflict)btns.append(ok);btns.append(no);row.append(btns);box.append(row);   // 鍵が違う申し込みは承認しても縁が変わらない
     // 行のどこを押しても中身を開く（ボタンは各自の動き）
     row.style.cursor='pointer';row.onclick=(e)=>{if(!e.target.closest('button'))see.onclick();};
   });
@@ -224,7 +225,8 @@ function renderList(){
       // 次にすることだけを出す：まだの手紙の数／相手の承認待ち。どちらも無ければ何も出さない。
       const r2=el('div','r2');if(p.todo){const s2=el('span');s2.style.cssText='color:var(--blue);font-weight:700';s2.textContent=tf('{n} to handle',{n:p.todo});r2.append(s2);}
       if(p.category==='report'){const s3=el('span');s3.textContent=t('Automatic reports');r2.append(s3);}
-      if(p.awaiting){const w=el('span');w.style.cssText='color:#c05621;font-size:11px;font-weight:400;margin-left:6px';w.textContent=t('Requested');n.append(w);}  // 片側だけの縁：名前の横に小さく
+      // 片側だけの縁：名前の横に小さく。名前の要素の外に置く（長い名前の省略で一緒に切れないように）
+      if(p.awaiting){const w=el('span');w.style.cssText='color:#c05621;font-size:11px;font-weight:400;white-space:nowrap;flex-shrink:0;margin-right:auto';w.textContent=t('Requested');r1.insertBefore(w,tm);}
       g.append(r1,r2);row.append(av,g);L.append(row);
     });
   }else{
@@ -264,8 +266,9 @@ async function renderMain(){
     const body=el('div','m-body');
     const kc=keyChangedCard(p);if(kc)body.append(kc);
     // 自分の招待リンクから来た申し込み。リンクは盗み見られうるので自動では結ばず、ここで人が確かめて承認する。
-    if(p.via_link){const lk=el('div','card2');const lh=el('h4');lh.textContent=t('From your invite link');lk.append(lh);const ld=el('div');ld.style.cssText='font-size:12.5px;line-height:1.85;color:'+(p.via_link.conflict?'var(--red);font-weight:700':'#38495a');
+    if(p.via_link&&!p.key_conflict){const lk=el('div','card2');const lh=el('h4');lh.textContent=t('From your invite link');lk.append(lh);const ld=el('div');ld.style.cssText='font-size:12.5px;line-height:1.85;color:'+(p.via_link.conflict?'var(--red);font-weight:700':'#38495a');
       ld.textContent=p.via_link.conflict?t('⚠ More than one device used the same invite link. The link may have been forwarded or seen by someone else — check with the person directly before approving.')
+        :p.via_link.mine?t('This request came through your invite link. A link can be forwarded, so approve if you know the name.')
         :(p.via_link.fresh?tf('This request used the invite link you made at {at}, within its 10 minutes. A link can be seen by others, though — if the name looks wrong or you did not just send one, ask the person before approving.',{at:ts(p.via_link.link_at)})
         :tf('This request carries the code from the invite link you made at {at}, but arrived after its 10 minutes. Approve only if you expected it.',{at:ts(p.via_link.link_at)}));
       lk.append(ld);body.append(lk);}
@@ -321,20 +324,24 @@ async function renderMain(){
       if(!await approvePending(p,p.name)){ap.disabled=false;return;}
       sel=null;refreshPending();loadList();renderMain();};
     const dc=el('button','btn decline');dc.textContent=t('Decline');dc.onclick=()=>rejectPending(p);
-    acts.append(ap,dc);M.append(acts);
+    if(!p.key_conflict)acts.append(ap);acts.append(dc);M.append(acts);   // 鍵が違う申し込みは承認しても今の縁が変わらない
     return;
   }
   if(sel.type==='inbox'){
-    const L=await (await fetch('/api/letter?pair='+encodeURIComponent(sel.pair)+'&id='+encodeURIComponent(sel.id))).json();
-    const acts=await letterActions(sel,L);
+    // 描き始めた時の手紙を控え、ボタンはすべてこれを使う。待ちの間に別の手紙が選ばれると sel が先に変わり、
+    // 前の手紙の画面のボタンから、選び直した方へ返信できてしまったため（2026-12-21 astra 指摘）。
+    const cur=sel;
+    const L=await (await fetch('/api/letter?pair='+encodeURIComponent(cur.pair)+'&id='+encodeURIComponent(cur.id))).json();
+    if(gen!==renderGen)return;
+    const acts=await letterActions(cur,L);
     if(gen!==renderGen)return;
     M.textContent='';
-    const av=avaInto(el('div','m-ava'),{avatar:sel.avatar,icon:sel.icon,text:ini(sel.label,sel.pair)});av.style.background=color(sel.pair);
-    const iStat=letterState(sel);
-    const iCls=sel.triage==='declined'?'no':(sel.done?'ok':'');
-    const head=mHead(av,(L.label||nm(sel.pair)),ts(L.at),iStat,iCls);
+    const av=avaInto(el('div','m-ava'),{avatar:cur.avatar,icon:cur.icon,text:ini(cur.label,cur.pair)});av.style.background=color(cur.pair);
+    const iStat=letterState(cur);
+    const iCls=cur.triage==='declined'?'no':(cur.done?'ok':'');
+    const head=mHead(av,(L.label||nm(cur.pair)),ts(L.at),iStat,iCls);
     // めったに使わない「別の連絡手段で確かめる」は、下の大きなボタンから送り主の名前の横へ。
-    {const vf=el('button','pairset');vf.textContent=t('Ask them directly');vf.title=t('Ask the sender out of band');vf.onclick=()=>openVerify(sel.pair,sel.id,L);vf.style.cssText='margin-left:10px;padding:3px 9px;font-size:11px;vertical-align:2px';head.querySelector('.m-title').append(vf);}
+    {const vf=el('button','pairset');vf.textContent=t('Ask them directly');vf.title=t('Ask the sender out of band');vf.onclick=()=>{if(gen===renderGen)openVerify(cur.pair,cur.id,L);};vf.style.cssText='margin-left:10px;padding:3px 9px;font-size:11px;vertical-align:2px';head.querySelector('.m-title').append(vf);}
     M.append(head);
     const body=el('div','m-body');
     if(L.suspicious&&L.suspicious.flag){const w=el('div','flagbar');w.textContent=tf('⚠ suspicious: {reason} (review carefully before acting)',{reason:L.suspicious.reason||''});body.append(w);}
@@ -347,13 +354,13 @@ async function renderMain(){
     // 押した状態はこの手紙に紐づけて保持する（1.6秒で戻すと、送ったかどうか履歴を見ないと
     // 分からなくなる＝2026-08-15）。再送は可能なまま、✓と色だけ残す。
     const qr=el('div','quickrow');const ql=el('div','quicklabel');ql.textContent=t('Quick reply:');qr.append(ql);
-    const qrKey='qr:'+sel.id; let qrSent=[]; try{qrSent=JSON.parse(localStorage.getItem(qrKey)||'[]')}catch{}
+    const qrKey='qr:'+cur.id; let qrSent=[]; try{qrSent=JSON.parse(localStorage.getItem(qrKey)||'[]')}catch{}
     ['Got it!','Thanks!','Likewise!','Fair point 🐷','Not following…','Love it!','Right? 🐥'].forEach(k=>{
       const done=qrSent.includes(k);
       const b=el('button','quickbtn'+(done?' qsent':''));const ck=el('span','qcheck');ck.textContent='✓';b.append(ck,t(k));
-      b.onclick=async()=>{b.disabled=true;
+      b.onclick=async()=>{if(gen!==renderGen)return;b.disabled=true;   // 描き直しが始まった後の古いボタンは効かない
         // 送れたときだけ ✓ を付ける。中継に置けなかった時は「あとで届く」と知らせる（常駐が投函し直す）。
-        try{const r=await postJson('/api/send',{id:sel.pair,body:t(k),re:sel.id});
+        try{const r=await postJson('/api/send',{id:cur.pair,body:t(k),re:cur.id});
           if(!qrSent.includes(k)){qrSent.push(k);try{localStorage.setItem(qrKey,JSON.stringify(qrSent))}catch{}}
           b.classList.add('qsent');
           toast(r.delivered===false?t('Sent. It will reach them a little later.'):tf('Sent "{msg}".',{msg:t(k)}));}

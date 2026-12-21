@@ -52,7 +52,28 @@ const fpGroups=(hex)=>{const g=String(hex||'').match(/.{1,4}/g)||[];return [g.sl
 const confirmLabel=(c)=>({invite:t('invite code'),qr:t('in-person QR'),number:t('number check')})[c]||t('not confirmed');
 // 同じ名前の縁が別の鍵で既にある時だけ、承認の前に目立たせる（ふだんは何も出さない）。
 // 新しいパッケージの合言葉が通っていれば、承認で鍵が置き換わる。通っていなければ承認は拒否される。
+// 一覧と承認画面で同じ警告を出すための判定（どちらかだけに出ると、一覧から直接承認した時に見落とす）。
+function pendingWarning(p){
+  if(p.key_conflict)return tf('⚠ The key differs from {name}, who you are already connected with',{name:p.key_conflict});
+  if(p.key_changed)return tf("{name}'s key has changed.",{name:p.key_changed});
+  if(p.invite&&p.invite.conflict)return t('⚠ Same invite code from another device too');
+  if(p.via_link&&p.via_link.conflict)return t('⚠ Another device also used the same link');
+  return '';
+}
+// 自分のリンク・QRから来て、警告が何も無い申し込み（一度押せば承認できる）。
+const linkClean=(p)=>!!(p.via_link&&p.via_link.fresh&&!p.invite&&!pendingWarning(p));
+// 同じ端末IDで鍵が違う申し込み。承認しても今の縁は変わらない（サーバーが断る）ので、承認のボタンを出さない。
+function keyConflictCard(p){
+  if(!p.key_conflict)return null;
+  const c=el('div','card2');c.style.cssText='background:#fdecee;border-color:#f6c9cf';
+  const h=el('div');h.style.cssText='font-size:13px;font-weight:800;color:var(--red)';
+  h.textContent=tf('⚠ The key differs from {name}, who you are already connected with',{name:p.key_conflict});
+  const d=el('div');d.style.cssText='font-size:11.5px;margin-top:6px;line-height:1.7;color:#8c4149';
+  d.textContent=tf('This request cannot change your current bond with {name}. If {name} set up bump again, ask them directly. If you do not know it, decline.',{name:p.key_conflict});
+  c.append(h,d);return c;
+}
 function keyChangedCard(p){
+  if(p.key_conflict)return keyConflictCard(p);
   if(!p.key_changed)return null;
   const ok=p.invite&&!p.invite.conflict;
   const c=el('div','card2');c.style.cssText=ok?'background:#fff7e8;border-color:#f3dcae':'background:#fdecee;border-color:#f6c9cf';
@@ -97,6 +118,18 @@ function openApprove(p,after){
     d.textContent=t('This invite code was baked into that package. It proves the request came from a machine holding the package — not, strictly, who is at the keyboard. If anything feels off, ask the person out of band.')
       +(p.invite.reused?t(' (This invite code has been used before. If they reinstalled, that is expected.)'):'');
     c.append(t5,d);panel.append(c);
+  } else if(p.via_link&&p.via_link.conflict){
+    const c=el('div','card2');c.style.cssText='background:#fdecee;border-color:#f6c9cf';
+    const t4=el('div');t4.style.cssText='font-size:13px;font-weight:800;color:var(--red)';
+    t4.textContent=t('⚠ More than one device used the same invite link. The link may have been forwarded or seen by someone else — check with the person directly before approving.');
+    const fp=el('div','fp');fp.style.marginTop='10px';fp.textContent=fpGroups(p.device_id);
+    c.append(t4,fp);panel.append(c);
+  } else if(linkClean(p)){
+    // 自分のリンク・QRから来た申し込み。名前に心当たりがあれば承認するだけでよい（番号の読み合わせは要らない）。
+    const c=el('div','card2');
+    const t5=el('div');t5.style.cssText='font-size:12.5px;color:#38495a;line-height:1.8';
+    t5.textContent=t('This request came through your invite link. A link can be forwarded, so approve if you know the name.');
+    c.append(t5);panel.append(c);
   } else {
     const c=el('div','card2');const h=el('h4');h.textContent=t('No invite code — read the device number aloud together');c.append(h);
     const fp=el('div','fp');fp.textContent=fpGroups(p.device_id);c.append(fp);
@@ -118,7 +151,7 @@ function openApprove(p,after){
   const acts=el('div','cropacts');
   const cancel=el('button','btn');cancel.style.cssText='flex:1;background:#eef2f6;color:#46586a';cancel.textContent=t('Later');cancel.onclick=()=>scrim.remove();
   const ok=el('button','btn apply');ok.style.flex='1.3';ok.textContent=t('Approve');ok.onclick=()=>go(ok);
-  acts.append(cancel,ok);panel.append(acts);
+  acts.append(cancel);if(!p.key_conflict)acts.append(ok);panel.append(acts);
   addClose(scrim,panel);scrim.append(panel);scrim.addEventListener('pointerdown',(e)=>{if(e.target===scrim)scrim.remove();});document.body.append(scrim);
 }
 // タブ選択

@@ -101,7 +101,7 @@ $('connTabs').onclick=(e)=>{const m=e.target.closest('.t')?.dataset.m;if(m)showP
 $('pasteGo').onclick=async()=>{const raw=$('pasteIn').value.trim();if(!raw){toast(t('Paste a link first.'),'err');return;}
   let bundle=raw;const m=raw.match(/i=([A-Za-z0-9\-_]+)/);if(m){try{const bin=atob(m[1].replace(/-/g,'+').replace(/_/g,'/'));bundle=JSON.parse(new TextDecoder().decode(Uint8Array.from(bin,c=>c.charCodeAt(0))));}catch(e){}}/* UTF-8として読む（日本語の名前で署名が合わなくなっていた） */
   const b=$('pasteGo');b.disabled=true;
-  try{const r=await postJson('/api/scan',{bundle,via:'paste'});closeAll();toast(t('Connected.'));await setSection('pairs');if(r.id){sel={type:'pair',pair:r.id};renderList();renderMain();}}
+  try{const r=await postJson('/api/scan',{bundle,via:'paste'});closeAll();toast(r.already?t('Already connected.'):r.requested?t('Request sent. You are connected once they approve.'):t('Connected.'));await setSection('pairs');if(r.id){sel={type:'pair',pair:r.id};renderList();renderMain();}}
   catch(e){toast(tf('Could not connect: {error}',{error:e.message}),'err');}
   b.disabled=false;};
 
