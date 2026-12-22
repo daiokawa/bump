@@ -37,12 +37,13 @@ import {
 import { engagePeer, pairSafetyNumber, pubkeysChanged, confirmedBy, markConfirmed } from '../lib/pairing.js';
 import { sendMessage, receiveInbox, CONTROL_TYPES, sendPackage } from '../lib/exchange.js';
 import { buildPackage, listPackages } from '../lib/package.js';
-import { pushToRelay, pullFromRelay, pullAllFromRelay } from '../lib/relay.js';
+import { pushToRelay, pullFromRelay } from '../lib/relay.js';
+import { pullInbox } from '../lib/intake.js';
 import { tmuxNotify, osaNotify, chatworkNotify } from '../lib/notify.js';
 import { hasRoom, freeBytes, humanBytes } from '../lib/disk.js';
 import { takeDaemonLock, ownsDaemonLock } from '../lib/single.js';
 import { relayUrls, editRelays } from '../lib/relays.js';
-import { handleConnectRequests, listPending } from '../lib/connect.js';
+import { listPending } from '../lib/connect.js';
 import { resolvePair } from '../lib/resolve.js';
 import { autoApprovePending, readAuto, writeAuto } from '../lib/approve.js';
 import { t, tf } from '../lib/i18n.js';
@@ -349,18 +350,27 @@ async function cmdDaemon(flags) {
     // 同時起動の競り合いで両方が取った気になった場合も、ここで片方が待機に戻る。
     if (!(await ownsDaemonLock())) await takeDaemonLock({ onWait: standby });
     await checkUpdate();
-    // 中継の受信箱は自分宛の1つ。縁ごとに /get すると同じ箱を縁の数だけ読むので、1回で取って振り分ける。
-    const pairIds = await listPairs(), peers = {}, peersOf = {};
+    const pairIds = await listPairs(), peers = {};
     for (const pairId of pairIds) {
-      try { const p = await readPeer(pairId); peers[pairId] = p; peersOf[p.device_id] = pairId; } catch {}
+      try { peers[pairId] = await readPeer(pairId); } catch { continue; }
+      // 初見の縁は「取り込む前に手元にあった分」だけを既知にする。
+      // 以前は取り込んだ後に初回をまるごと黙らせていたため、Macを落としている間に届いた手紙も
+      // 起動直後の取り込みで一緒に飲み込まれ、通知が鳴らなかった（Y.K.報告 2026-08-04。
+      // K.S.の7/28の手紙が3日間気づかれないまま埋もれた）。取り込みは届いた手紙をその場で開くので、必ずその前に。
+      if (!seen[pairId]) {
+        seen[pairId] = new Set();
+        const dir = pairPaths(pairId).messages;
+        for (const f of await listBox(dir, '.msg.json')) {
+          try { const m = await readJson(join(dir, f)); if (m.from === peers[pairId].device_id) seen[pairId].add(m.id); } catch {}
+        }
+      }
     }
     // 同じ受信箱に来た接続リクエストも拾う（画面を開いていなくても承認待ちに並ぶ）。
     // 自分の招待リンクから来たものは「開いた人がいる」と知らせる（承認は画面で人が）。
-    const reqs = [];
-    if (relayDir) await pullAllFromRelay({ relayDir, myDeviceId: id.device_id, peersOf, onConnect: (b) => { reqs.push(b); } }).catch(() => {});
-    if (reqs.length) {
-      await handleConnectRequests(reqs, { myDeviceId: id.device_id, now }).catch(() => []);
-      await autoApprovePending({ identity: id, relayDir, now }).catch(() => []);   // 合言葉が合えば自動でつなぐ
+    if (relayDir) {
+      await pullInbox({ identity: id, relayDir, now }).catch(() => {});
+      // 合言葉が合えば自動でつなぐ。MCP の道具が取り込んだ申し込みもあるので、毎回見る
+      await autoApprovePending({ identity: id, relayDir, now }).catch(() => []);
     }
     // 自動でつながった相手を一度だけ知らせる（画面のサーバーがつないだ分も、ここで拾う）。
     {
@@ -396,23 +406,7 @@ async function cmdDaemon(flags) {
     for (const pairId of pairIds) {
       const peer = peers[pairId]; if (!peer) continue;
       const p = pairPaths(pairId);
-      // 初見の縁は「取り込む前に手元にあった分」だけを既知にする。
-      // 以前は取り込んだ後に初回をまるごと黙らせていたため、Macを落としている間に届いた手紙も
-      // 起動直後の取り込みで一緒に飲み込まれ、通知が鳴らなかった（Y.K.報告 2026-08-04。
-      // K.S.の7/28の手紙が3日間気づかれないまま埋もれた）。
-      if (!seen[pairId]) {
-        seen[pairId] = new Set();
-        for (const f of await listBox(p.messages, '.msg.json')) {
-          try { const m = await readJson(join(p.messages, f)); if (m.from === peer.device_id) seen[pairId].add(m.id); } catch {}
-        }
-      }
       await receiveInbox({ identity: id, peer, pairId, now }).catch(() => {});
-      // 送信失敗で outbox に残った封筒を投函し直す。中継が落ちている間に送った手紙は
-      // 「送信失敗」のまま座り続け、その縁で次の動きがあるまで再送されなかった（2026-08-05）。
-      // 常駐が居る限り、中継が復活したら黙って流れる。
-      if (relayDir && (await listBox(p.outbox, '.env.json')).length) {
-        await pushToRelay({ pairId, relayDir, peerDeviceId: peer.device_id }).catch(() => {});
-      }
       const fresh = [];
       for (const f of await listBox(p.messages, '.msg.json')) {
         let m; try { m = await readJson(join(p.messages, f)); } catch { continue; }
@@ -435,6 +429,11 @@ async function cmdDaemon(flags) {
         } catch {}
       }
     }
+    // 送信失敗で outbox に残った封筒を投函し直す。中継が落ちている間に送った手紙は
+    // 「送信失敗」のまま座り続け、その縁で次の動きがあるまで再送されなかった（2026-08-05）。
+    // 常駐が居る限り、中継が復活したら黙って流れる。縁どうしは並列に（1つの相手の中継を待つ間、ほかを止めない）。
+    if (relayDir) await Promise.all(pairIds.filter((x) => peers[x]).map((pairId) =>
+      pushToRelay({ pairId, relayDir, peerDeviceId: peers[pairId].device_id }).catch(() => {})));
     await sleep(everyMs);
   }
 }

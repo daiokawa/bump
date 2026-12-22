@@ -6,13 +6,16 @@ import { appVersion } from '../lib/version.js';
 import { readdir } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { identityPath, pairPaths } from '../lib/paths.js';
-import { listPairs, readPeer, readJson, writeJson } from '../lib/store.js';
+import { listPairs, readPeer, readJson, writeJson, updateJson } from '../lib/store.js';
 import { pairSafetyNumber, confirmedBy } from '../lib/pairing.js';
-import { receiveInbox, sendReceipt, receiptsEnabled, readSentStatus, CONTROL_TYPES } from '../lib/exchange.js';
+import { sendReceipt, receiptsEnabled, readSentStatus, CONTROL_TYPES } from '../lib/exchange.js';
 const isControl = (m) => CONTROL_TYPES.includes(m.type); // 受領・プロフィール等＝人間の一覧に出さない
-import { handleConnectRequests } from '../lib/connect.js';
+import { receiveConnectRequests } from '../lib/connect.js';
 import { autoApprovePending } from '../lib/approve.js';
-import { pushToRelay, pullAllFromRelay } from '../lib/relay.js';
+import { pushToRelay } from '../lib/relay.js';
+import { pullInbox } from '../lib/intake.js';
+import { readOpened, markOpened, readTriage, readHanded, readScreen, markScreen } from '../lib/marks.js';
+export { markTriage, clearTriage, markHanded } from '../lib/marks.js';
 import { replyOf } from '../lib/reply.js';
 import { screen, skipScreen, dueForScreen, failedEntry, screenState } from '../lib/guard.js';
 import { warn } from '../lib/log.js';
@@ -29,8 +32,6 @@ export async function identity() { return readJson(identityPath()); }
 // 旧 seen.json は廃止（ディスクに残っていても読まない）。
 
 // suspicious判定はサイドカー screen.json に置く（署名済みmessageは汚さない）。
-function screenPath(pairId) { return join(pairPaths(pairId).base, 'screen.json'); }
-async function readScreen(pairId) { try { return await readJson(screenPath(pairId)); } catch { return {}; } }
 const screenInFlight = new Set();
 // 未点検の相手メッセージを手元AIでメタ点検（fire-and-forget、応答はブロックしない）。
 async function screenPair(pairId, peerDeviceId) {
@@ -42,9 +43,7 @@ async function screenPair(pairId, peerDeviceId) {
     if (screenInFlight.has(key)) continue;
     screenInFlight.add(key);
     screen({ body: m.body }).then(async (v) => {
-      const cur = await readScreen(pairId);
-      cur[m.id] = v.checked ? { flag: v.flag, reason: v.reason } : failedEntry(cur[m.id]);
-      await writeJson(screenPath(pairId), cur);
+      await markScreen(pairId, { [m.id]: (cur) => (v.checked ? { flag: v.flag, reason: v.reason } : failedEntry(cur)) });
     }).catch((e) => {
       // 縁が消えた後の書き込み失敗(ENOENT)は正常なので警告に出さない
       // （正常なノイズで本当の異常が埋もれるのを防ぐ）。それ以外は記録する。
@@ -53,15 +52,7 @@ async function screenPair(pairId, peerDeviceId) {
   }
 }
 
-// triage: どの着信を Apply/Decline したか。裁定の結果は着信一覧に「状態」として残る。
-function triagePath(pairId) { return join(pairPaths(pairId).base, 'triage.json'); }
-async function readTriage(pairId) { try { return await readJson(triagePath(pairId)); } catch { return {}; } }
-export async function markTriage(pairId, id, verdict) { const t = await readTriage(pairId); t[id] = verdict; await writeJson(triagePath(pairId), t); }
-// 渡した先のタブ名 { [msgId]: tab }。「jin タブに渡しました」と出すため（triage は文字列のまま保つ）。
-function handedPath(pairId) { return join(pairPaths(pairId).base, 'handed.json'); }
-async function readHanded(pairId) { try { return await readJson(handedPath(pairId)); } catch { return {}; } }
-export async function markHanded(pairId, id, tab) { const h = await readHanded(pairId); h[id] = String(tab || '').slice(0, 80); await writeJson(handedPath(pairId), h); }
-export async function clearTriage(pairId, id) { const t = await readTriage(pairId); if (id in t) { delete t[id]; await writeJson(triagePath(pairId), t); } }
+// triage（どの着信を Apply/Decline したか）・渡した先・開いた印の読み書きは lib/marks.js（MCP の道具と共用）。
 // 「まだ／済」の2状態（2026-11-28）。済＝AIに渡した・確認した・断った。開いただけでは済にしない。
 // この形に変える前に開いていた手紙まで「まだ」に戻ると、見張りの報告などが一度に溢れるので、
 // 切り替えた時（初回）に開いてあった手紙の番号を控え、それらは済として扱う。元の帳簿は書き換えない。
@@ -79,17 +70,13 @@ async function twoStateDone() {
   return twoState;
 }
 const doneBefore = (ts, pairId, id) => !!(ts.done[pairId] && ts.done[pairId].has(id));
-// 既読（本文を開いた）マーカー＝相手への「読んだ」の送り済み記録。まだ／済とは別。
-function openedPath(pairId) { return join(pairPaths(pairId).base, 'opened.json'); }
-async function readOpened(pairId) { try { return new Set(await readJson(openedPath(pairId))); } catch { return new Set(); } }
-async function markOpened(pairId, id) { const s = await readOpened(pairId); if (s.has(id)) return false; s.add(id); await writeJson(openedPath(pairId), [...s]); return true; }
 // 照会ログ＝別経路で本人に連絡しに行った「行為の記録」。{ [msgId]: [{ch,at,note}] }。
 // 「確認済み」という状態は持たない（本人性は保証しない）。過去の行為だけを残す。
 function inquiryPath(pairId) { return join(pairPaths(pairId).base, 'inquiry.json'); }
 async function readInquiry(pairId) { try { return await readJson(inquiryPath(pairId)); } catch { return {}; } }
 export async function addInquiry(pairId, msgId, entry) {
-  const all = await readInquiry(pairId); (all[msgId] = all[msgId] || []).push(entry);
-  await writeJson(inquiryPath(pairId), all); return all[msgId];
+  const all = await updateJson(inquiryPath(pairId), {}, (m) => ({ ...m, [msgId]: [...(m[msgId] || []), entry] }));
+  return all[msgId];
 }
 
 // --- 共有の小道具 -----------------------------------------------------------
@@ -124,46 +111,42 @@ async function messagesOf(pairId) {
   return out.sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
 }
 
-// relayから取り込む（新着反映）。取り込みは全体で1回、差出人ごとに振り分ける。
-// 画面は3秒ごとに呼ぶが、中継へ行くのは常駐と同じ60秒に1回まで（1.5秒だった頃は
-// 画面を開いたままの端末が1秒に1回中継を叩いていた 2026-10-26）。開いた時・タブに
-// 戻った時だけ freshPull() で待たずに取りに行く。
-let pullPromise = null, pulledAt = 0;
+// relayから取り込む（新着反映）。必ず裏で行い、画面への返事は待たせない：画面の口は手元にあるものを
+// そのまま返し、新しく届いた分は次の読み直し（画面は3秒ごと）で出る。中継が1つ止まると、返事が10秒を
+// 超えて画面が開けなくなっていた（2026-12-22）。
+// 中継へ行くのは常駐と同じ60秒に1回まで（1.5秒だった頃は画面を開いたままの端末が1秒に1回中継を
+// 叩いていた 2026-10-26）。開いた時・タブに戻った時だけ freshPull() で間隔を待たずに取りに行く。
 export const PULL_INTERVAL_MS = 60_000;
-export function freshPull() { pulledAt = 0; }
-async function pullAll() {
-  if (pullPromise) return pullPromise;                       // 同時呼び出しは1回にまとめる
-  if (Date.now() - pulledAt < PULL_INTERVAL_MS) return null;  // 直後の連打は素通り
-  pullPromise = (async () => {
-    // 空きが無いときは取り込まない。relayに残るので手紙は失われず、空けてから受け取れる。
-    if (!(await hasRoom())) { warn(t('disk'), new Error(tf('receiving paused: low disk space ({free} left)', { free: humanBytes(await freeBytes()) }))); return; }
-    const me = await identity();
-    const peersOf = {}, peers = {};
-    for (const id of await listPairs()) {
-      try { const p = await readPeer(id); peersOf[p.device_id] = id; peers[id] = p; } catch {}
-    }
-    try {
-      // 同じ受信箱に来た接続リクエストも拾う（承認待ちに並ぶ）。
-      const reqs = [];
-      const placed = await pullAllFromRelay({ relayDir: RELAY, myDeviceId: me.device_id, peersOf, onConnect: (b) => { reqs.push(b); } });
-      if (reqs.length) {
-        await handleConnectRequests(reqs, { myDeviceId: me.device_id, now }).catch((e) => warn(t('receive'), e));
-        await autoApprovePending({ identity: me, relayDir: RELAY, now }).catch((e) => warn(t('receive'), e));   // 合言葉が合えば自動でつなぐ
-      }
-      // 封筒が置かれた縁だけ復号・検証する（届かないのに画面が正常に見える、を防ぐ）
-      for (const id of Object.keys(placed || {})) {
-        try { await receiveInbox({ identity: me, peer: peers[id], pairId: id, now }); }
-        catch (e) { warn(tf('receive ({pair})', { pair: id }), e); }
-      }
-    } catch (e) { warn(t('receive'), e); }
-    pulledAt = Date.now();
-  })().finally(() => { pullPromise = null; });
-  return pullPromise;
+// 裏の仕事を1つずつ・間隔をあけて動かす。動いている間に fresh() が来たら、終わってからもう一度動かす。
+function background(scope, work) {
+  let running = false, doneAt = 0, again = false;
+  const kick = () => {
+    if (running || Date.now() - doneAt < PULL_INTERVAL_MS) return;
+    running = true; again = false;
+    work().catch((e) => warn(scope(), e)).finally(() => { running = false; doneAt = again ? 0 : Date.now(); if (again) kick(); });
+  };
+  return { kick, fresh: () => { doneAt = 0; again = running; } };
 }
+const letters = background(() => t('receive'), async () => {
+  // 空きが無いときは取り込まない。relayに残るので手紙は失われず、空けてから受け取れる。
+  if (!(await hasRoom())) throw new Error(tf('receiving paused: low disk space ({free} left)', { free: humanBytes(await freeBytes()) }));
+  const me = await identity();
+  // 復号・検証の失敗は縁ごとに警告に残す（届かないのに画面が正常に見える、を防ぐ）
+  const r = await pullInbox({ identity: me, relayDir: RELAY, now, onError: (id, e) => warn(id ? tf('receive ({pair})', { pair: id }) : t('receive'), e) });
+  if (r.requests) await autoApprovePending({ identity: me, relayDir: RELAY, now });   // 合言葉が合えば自動でつなぐ
+});
+// 接続リクエストの取り込みと自動承認（/api/pending から）。
+const requests = background(() => t('receiving connect requests'), async () => {
+  const me = await identity();
+  await receiveConnectRequests({ myDeviceId: me.device_id, relayDir: RELAY, now });
+  await autoApprovePending({ identity: me, relayDir: RELAY, now });
+});
+export const pullRequestsSoon = () => requests.kick();
+export function freshPull() { letters.fresh(); requests.fresh(); }
 
 // --- 画面用JSONビュー -------------------------------------------------------
 export async function stateJson() {
-  await pullAll();
+  letters.kick();
   const me = await identity();
   const pairs = [];
   for (const id of await listPairs()) {
@@ -193,7 +176,7 @@ export async function stateJson() {
 
 // opt.limit / opt.before でサーバ側ページング（before=そのidより古い側を返す・最新から遡る用）。
 export async function pairJson(id, opt = {}) {
-  await pullAll();
+  letters.kick();
   const me = await identity();
   const peer = await readPeer(id);
   const sn = pairSafetyNumber({ pairId: id, identity: me, peer });
@@ -221,7 +204,7 @@ export async function pairJson(id, opt = {}) {
 
 // 着信＝人間の裁定待ち＋裁定済み（相手発・受領でない）。本文は含めない（クリックで別途）。
 export async function inboxJson() {
-  await pullAll();
+  letters.kick();
   const me = await identity();
   const items = [];
   for (const id of await listPairs()) {
@@ -251,6 +234,13 @@ export async function inboxJson() {
   return items.sort((a, b) => (a.at < b.at ? 1 : -1));
 }
 
+async function sendRead(pairId, peer, id) {
+  try {
+    await sendReceipt({ identity: await identity(), peer, pairId, re: id, status: 'read', now });
+    await pushToRelay({ pairId, relayDir: RELAY, peerDeviceId: peer.device_id });
+  } catch (e) { warn(tf('read receipt ({pair})', { pair: pairId }), e); }
+}
+
 // 1通の本文（点検つき）。本文ウィンドウ用。
 export async function letterJson(pairId, id) {
   const sc = await readScreen(pairId);
@@ -259,13 +249,11 @@ export async function letterJson(pairId, id) {
   const msgs = await messagesOf(pairId);
   for (const m of msgs) {
     if (m.id === id) {
-      const fresh = await markOpened(pairId, id); // 開いた＝既読（初回だけ true）
-      // 相手の手紙を初めて開いたら、その場で送信者へ「既読」を返す（Applyを待たない＝クリック即時）。
-      if (fresh && peer && m.from === peer.device_id && receiptsEnabled(peer)) {
-        try { const me = await identity(); await sendReceipt({ identity: me, peer, pairId, re: id, status: 'read', now });
-          await pushToRelay({ pairId, relayDir: RELAY, peerDeviceId: peer.device_id }); }
-        catch (e) { warn(tf('read receipt ({pair})', { pair: pairId }), e); }
-      }
+      // 開いた＝既読。印が付けられなくても本文は返す。
+      const first = await markOpened(pairId, [id]).catch((e) => { warn(tf('read receipt ({pair})', { pair: pairId }), e); return []; });
+      // 相手の手紙を初めて開いたら、送信者へ「既読」を返す（Applyを待たない）。裏で行い、本文は待たせない。
+      // 中継に置けなかった受領は outbox に残り、常駐が送り直す。
+      if (first.length && peer && m.from === peer.device_id && receiptsEnabled(peer)) sendRead(pairId, peer, id);
       return { pair: pairId, id, at: m.created_at, body: m.body, label, suspicious: sc[id] || null, screen: screenState(sc[id]),
         channels, inquiries: inq[id] || [], reply: replyOf(m, msgs) }; }
   }

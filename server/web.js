@@ -36,10 +36,10 @@ const { warn, warner, recentWarnings, clearWarnings } = await import('../lib/log
 const { freeBytes, hasRoom, humanBytes, MIN_FREE_BYTES } = await import('../lib/disk.js');
 const { staleMcp } = await import('../lib/stale-mcp.js');
 const { appVersion } = await import('../lib/version.js');
-const { approveRequest, autoApprovePending, readAuto, writeAuto } = await import('../lib/approve.js');
+const { approveRequest, readAuto, writeAuto } = await import('../lib/approve.js');
 const { pairNameFor, findPeerByDevice } = await import('../lib/resolve.js');
 const { withBondLock } = await import('../lib/bondlock.js');
-const { receiveConnectRequests, listPending, readPending, dropPending, sendConnectRequest,
+const { listPending, readPending, dropPending, sendConnectRequest,
   readBlocked, blockDevice, unblockDevice } = await import('../lib/connect.js');
 const { matchInvite, markInviteUsed, inviteConflict, myLinkToken, resetMyLink, linkClaims, myLinkClaims } = await import('../lib/invite.js');
 const { sharedRelays, cleanRelays } = await import('../lib/relays.js');
@@ -48,8 +48,7 @@ const LINK_TTL_SEC = 100 * 365 * 86400;
 // データ層（サイドカー保存＋画面用JSONビュー）。BUMP_HOME 設定後に読み込む。
 const { identity, stateJson, pairJson, inboxJson, searchInbox, letterJson, sentJson,
   markTriage, markHanded, clearTriage, addInquiry, sanitizeChannels, carryLocalPeer, contactLabel, OPEN_SCHEMES,
-  PULL_INTERVAL_MS, freshPull } = await import('./views.js');
-let pendingAt = 0;   // 接続リクエストを最後に中継へ取りに行った時刻
+  pullRequestsSoon, freshPull } = await import('./views.js');
 
 const now = () => new Date().toISOString();
 // 既存の縁と鍵が違う時の案内。黙って繋ぎ直さない（拒否は残す）が、次に何をすればいいかは言う。
@@ -141,7 +140,7 @@ const server = createServer(async (req, res) => {
   }
   let url; try { url = new URL(req.url, `http://localhost:${PORT}`); } catch { return json(res, 400, { error: 'bad request' }); }
   // 画面を開いた時・タブに戻った時の ?fresh=1 は間隔を待たずに中継へ取りに行く
-  if (url.searchParams.has('fresh')) { freshPull(); pendingAt = 0; }
+  if (url.searchParams.has('fresh')) freshPull();
   try {
     // 状態を変える要求は同一オリジンのみ（上のsameOriginOnlyの説明を参照）
     if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOriginOnly(req)) {
@@ -280,15 +279,9 @@ const server = createServer(async (req, res) => {
       return json(res, 200, { unengaged: id, purged: !!b.purge, blocked: !!b.block });
     }
     // --- 接続リクエスト（承認する着信）-------------------------------------
-    // 承認待ちの一覧。呼ばれるたびにrelayから新しい申請を取り込む（署名検証はconnect.js側）。
+    // 承認待ちの一覧（署名検証はconnect.js側）。
     if (url.pathname === '/api/pending') {
-      const me = await identity();
-      // 中継へ行くのは60秒に1回まで（手紙の取り込みと同じ間隔。views.js の pullAll を参照）
-      if (Date.now() - pendingAt >= PULL_INTERVAL_MS) {
-        pendingAt = Date.now();
-        await receiveConnectRequests({ myDeviceId: me.device_id, relayDir: RELAY, now }).catch(warner(t('receiving connect requests')));
-        await autoApprovePending({ identity: me, relayDir: RELAY, now }).catch(warner(t('receiving connect requests')));
-      }
+      pullRequestsSoon();   // 中継へは裏で取りに行く（60秒に1回まで）。新しい申請は次の読み直しで出る
       const list = await listPending();
       // 同じ名前の縁が別の鍵で既にある＝鍵が変わった（入れ直し等）か、同名の別人。承認の前に見せる。
       for (const rec of list) {
@@ -354,7 +347,7 @@ const server = createServer(async (req, res) => {
         try {
           const peer = await readPeer(id);
           await sendPackage({ identity: me, peer, pairId: id, pkg, now });
-          await pushToRelay({ pairId: id, relayDir: RELAY, peerDeviceId: peer.device_id });
+          await pushToRelay({ pairId: id, relayDir: RELAY, peerDeviceId: peer.device_id, quick: true });
           sent.push(id);
         } catch (e) { warn(tf('package delivery ({pair})', { pair: id }), e); }
       }
@@ -516,7 +509,8 @@ const server = createServer(async (req, res) => {
       const me = await identity(); const peer = await readPeer(b.pair);
       await markTriage(b.pair, b.id, 'declined');
       if (receiptsEnabled(peer)) { await sendReceipt({ identity: me, peer, pairId: b.pair, re: b.id, status: 'declined', reason: (b.reason || '').slice(0, 200).trim(), now });
-        await pushToRelay({ pairId: b.pair, relayDir: RELAY, peerDeviceId: peer.device_id }); }
+        // 投函は裏で。置けなくても outbox に残り、常駐が送り直す
+        pushToRelay({ pairId: b.pair, relayDir: RELAY, peerDeviceId: peer.device_id }).catch(warner(tf('delivery ({pair})', { pair: b.pair }))); }
       return json(res, 200, { declined: b.id });
     }
     // 別経路のツールを起動＋前面化（macOS open）。許可スキームのみ。本人性は保証しない。
@@ -541,7 +535,7 @@ const server = createServer(async (req, res) => {
       const { msg } = await sendMessage({ identity: me, peer, pairId: b.id, body: tag + (b.body || ''), now, re });
       // 投函に失敗しても手紙は自分のoutboxに残る（次のsyncで届く）。ただし黙って成功に見せない。
       let delivered = true;
-      try { await pushToRelay({ pairId: b.id, relayDir: RELAY, peerDeviceId: peer.device_id }); }
+      try { await pushToRelay({ pairId: b.id, relayDir: RELAY, peerDeviceId: peer.device_id, quick: true }); }
       catch (e) { delivered = false; warn(tf('delivery ({pair})', { pair: b.id }), e); }
       return json(res, 200, { sent: msg.id, delivered });
     }
