@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-23
+
+- **Letters go directly from one Mac to the other when both are awake.** Until now every letter was left at a relay, so letters stopped when the relays did. Now the watcher keeps a direct, encrypted connection to the people you are bonded with and hands letters straight over. If the other Mac is asleep, the letter waits at the relays as before; if no relay answers either, your Mac keeps it and hands it over the moment the other Mac wakes up. Nothing to configure, and nothing on screen changes. It works between two people who both have this version, and on networks that allow it; everyone else keeps using the relays.
+- **What the other person can see changes.** A direct connection shows each side the other's IP address (roughly: region and internet provider). Only people you are bonded with can connect. To find each other, both sides use a public directory (HyperDHT), which holds a key made only for this purpose, not your identity key or name. To use relays only, set `BUMP_DIRECT=off` for the watcher and the console.
+- **A relay that stops answering no longer holds everything up.** With one relay down, opening a letter in the console or voice-code could time out while its unread mark was already cleared. The console now answers from what is on your Mac and fetches in the background, relays are contacted in parallel, and one that does not answer is skipped for a short while. Letters left over are sent again when it returns.
+- **Connection requests are safer to approve.** The first connection from an invite link waits for one click on "Approve". A repeated request from someone you are already connected with is settled quietly, and a request that names a known device with a different key cannot be approved.
+- New dependency: `hyperdht`. If you installed with git, run `npm ci --omit=dev` after pulling; without it bump keeps working through the relays.
+
 ## 2026-12-03
 
 - **A new quick reply: "Right? 🐥" (ﾃﾞｼｮ🐥 in Japanese).**

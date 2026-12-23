@@ -39,6 +39,7 @@ import { sendMessage, receiveInbox, CONTROL_TYPES, sendPackage } from '../lib/ex
 import { buildPackage, listPackages } from '../lib/package.js';
 import { pushToRelay, pullFromRelay } from '../lib/relay.js';
 import { pullInbox } from '../lib/intake.js';
+import { startDirect } from '../lib/direct.js';
 import { tmuxNotify, osaNotify, chatworkNotify } from '../lib/notify.js';
 import { hasRoom, freeBytes, humanBytes } from '../lib/disk.js';
 import { takeDaemonLock, ownsDaemonLock } from '../lib/single.js';
@@ -343,9 +344,43 @@ async function cmdDaemon(flags) {
     } catch {}
   };
 
+  // 受信箱の封筒を開き、新しい手紙があれば知らせる。
+  const tell = async (pairId, peer) => {
+    const p = pairPaths(pairId);
+    await receiveInbox({ identity: id, peer, pairId, now }).catch(() => {});
+    const fresh = [];
+    for (const f of await listBox(p.messages, '.msg.json')) {
+      let m; try { m = await readJson(join(p.messages, f)); } catch { continue; }
+      if (m.from === peer.device_id && !seen[pairId].has(m.id)) { seen[pairId].add(m.id);
+        if (!CONTROL_TYPES.includes(m.type)) fresh.push(m); } // 受領・プロフィール等の制御レターでは通知しない
+    }
+    if (fresh.length) {
+      const notice = tf('📬 bump: {n} new letter(s) on [{pair}]. Body not inserted. Read with `bump read {pair}` (screened) and respond.', { n: fresh.length, pair: pairId });
+      const short = tf('[bump] {n} new letter(s) from {name}', { n: fresh.length, name: peer.name || pairId }); // 本文は載せない
+      if (tmux) await tmuxNotify(tmux, notice, submit).catch((e) => out(tf('notify failed: {msg}', { msg: e.message })));
+      else if (flags.notify === 'osa') {
+        // 失敗を握り潰さない（通知許可が無い環境で"黙って届かない"のを防ぐ＝Y.K.指摘）
+        await osaNotify(short).catch((e) => out(tf('macOS notification failed: {msg} (allow Script Editor/osascript in System Settings > Notifications)', { msg: e.message })));
+      } else out(notice);
+      // 追加の通知フック（~/.bump/notify.json）。Chatwork＝「誰から何件」だけ飛ばす。
+      try {
+        const cfg = await readJson(join(root(), 'notify.json')).catch(() => null);
+        if (cfg && cfg.chatworkToken && cfg.chatworkRoom)
+          await chatworkNotify(cfg.chatworkToken, cfg.chatworkRoom, short, cfg.chatworkAccount).catch((e) => out(tf('Chatwork notification failed: {msg}', { msg: e.message })));
+      } catch {}
+    }
+  };
+
   // 1つの端に常駐は1つ。既に動いていれば待機し、止まったら引き継ぐ。
   const standby = (pid) => out(tf('bump daemon: another watcher (pid {pid}) is already running for this end — standing by', { pid }));
   await takeDaemonLock({ onWait: standby });
+  // 縁のある相手の常駐と直接つながる（lib/direct.js）。だめでも、下の中継の見張りはそのまま動く。
+  let wake = () => {};
+  const push = (pairId, peer) => pushToRelay({ pairId, relayDir, peerDeviceId: peer.device_id }).catch(() => {});
+  startDirect({ identity: id, log: out,
+    onLetter: async (pairId) => { try { if (seen[pairId]) await tell(pairId, await readPeer(pairId)); else wake(); } catch {} },
+    onOpen: async (pairId) => { try { if (relayDir) await push(pairId, await readPeer(pairId)); } catch {} },   // 待っていた手紙をすぐ渡す
+    onWake: () => wake() }).catch((e) => out(`direct: ${e.message}`));
   for (;;) {
     // 同時起動の競り合いで両方が取った気になった場合も、ここで片方が待機に戻る。
     if (!(await ownsDaemonLock())) await takeDaemonLock({ onWait: standby });
@@ -403,38 +438,12 @@ async function cmdDaemon(flags) {
       const n = (await listPending().catch(() => [])).length;
       if (n) await tellPending(tf('[bump] {n} connection request(s) waiting for approval', { n }));
     }
-    for (const pairId of pairIds) {
-      const peer = peers[pairId]; if (!peer) continue;
-      const p = pairPaths(pairId);
-      await receiveInbox({ identity: id, peer, pairId, now }).catch(() => {});
-      const fresh = [];
-      for (const f of await listBox(p.messages, '.msg.json')) {
-        let m; try { m = await readJson(join(p.messages, f)); } catch { continue; }
-        if (m.from === peer.device_id && !seen[pairId].has(m.id)) { seen[pairId].add(m.id);
-          if (!CONTROL_TYPES.includes(m.type)) fresh.push(m); } // 受領・プロフィール等の制御レターでは通知しない
-      }
-      if (fresh.length) {
-        const notice = tf('📬 bump: {n} new letter(s) on [{pair}]. Body not inserted. Read with `bump read {pair}` (screened) and respond.', { n: fresh.length, pair: pairId });
-        const short = tf('[bump] {n} new letter(s) from {name}', { n: fresh.length, name: peer.name || pairId }); // 本文は載せない
-        if (tmux) await tmuxNotify(tmux, notice, submit).catch((e) => out(tf('notify failed: {msg}', { msg: e.message })));
-        else if (flags.notify === 'osa') {
-          // 失敗を握り潰さない（通知許可が無い環境で"黙って届かない"のを防ぐ＝Y.K.指摘）
-          await osaNotify(short).catch((e) => out(tf('macOS notification failed: {msg} (allow Script Editor/osascript in System Settings > Notifications)', { msg: e.message })));
-        } else out(notice);
-        // 追加の通知フック（~/.bump/notify.json）。Chatwork＝「誰から何件」だけ飛ばす。
-        try {
-          const cfg = await readJson(join(root(), 'notify.json')).catch(() => null);
-          if (cfg && cfg.chatworkToken && cfg.chatworkRoom)
-            await chatworkNotify(cfg.chatworkToken, cfg.chatworkRoom, short, cfg.chatworkAccount).catch((e) => out(tf('Chatwork notification failed: {msg}', { msg: e.message })));
-        } catch {}
-      }
-    }
+    for (const pairId of pairIds) if (peers[pairId]) await tell(pairId, peers[pairId]);
     // 送信失敗で outbox に残った封筒を投函し直す。中継が落ちている間に送った手紙は
     // 「送信失敗」のまま座り続け、その縁で次の動きがあるまで再送されなかった（2026-08-05）。
     // 常駐が居る限り、中継が復活したら黙って流れる。縁どうしは並列に（1つの相手の中継を待つ間、ほかを止めない）。
-    if (relayDir) await Promise.all(pairIds.filter((x) => peers[x]).map((pairId) =>
-      pushToRelay({ pairId, relayDir, peerDeviceId: peers[pairId].device_id }).catch(() => {})));
-    await sleep(everyMs);
+    if (relayDir) await Promise.all(pairIds.filter((x) => peers[x]).map((pairId) => push(pairId, peers[pairId])));
+    await Promise.race([sleep(everyMs), new Promise((r) => { wake = r; })]);   // スリープから戻ったら、待たずに見に行く
   }
 }
 

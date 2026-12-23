@@ -38,11 +38,20 @@ Honesty about limits beats confidence about strengths.
 
 - **A compromised device.** Keys and decrypted letters live as plain files under `~/.bump`. Backups, Spotlight, other users, and other AI tools on the same machine can read them. End-to-end encryption protects the road, not the house.
 - **Metadata at the relay — at every relay you use.** A relay never sees letter contents, but it sees which device wrote to which, when, and how much. You can now use several relays in parallel (below); each letter goes to all of them, so **each relay's operator sees that metadata**. More relays means fewer single points of failure and more parties holding the who-wrote-to-whom record. Only add relays run by people you trust with that record. Anonymizing routing IDs is on the roadmap, not in the product.
+- **People you are bonded with can see your IP address.** When both Macs are awake, letters go directly from one to the other instead of through a relay. That keeps them out of the relay's record, but a direct connection shows each side the other's IP address (roughly: region and internet provider). To find each other, both sides use a public directory (the HyperDHT network); its participants can see a key made only for this purpose and the IP address behind it, never your name, your identity key, or a letter. Set `BUMP_DIRECT=off` in the environment of the watcher and the console to use relays only.
 - **Bond names at the relay are guessable.** `pairTag()` in `lib/crypto.js` folds the bond name with a plain unsalted SHA-256. Anyone holding a list of plausible names can brute-force it back. The comment in that file claims the name is hidden; it is not. Salting this changes every routing ID on the relay, so it needs both ends to upgrade together — it is on the roadmap, not done.
 - **Invite codes prove possession, not identity.** A code baked into a package proves the request came from a machine holding that package. If the package was forwarded or copied, the holder is not the person you handed it to. Duplicate use triggers a warning — detection, not prevention.
 - **Signing covers the download, not the running code.** Apple's signature and notarization vouch for the `.app` at the moment you open it. The code it installs to `~/.bump-app` — and anything auto-update later overlays from GitHub — runs outside that seal; its trust rests on HTTPS and GitHub. Our own release signatures (next item) now cover what auto-update installs.
 - **Release signing protects the pipe, not the key.** Auto-update now refuses code that is not signed with our Ed25519 key. That closes the "someone takes over the repository" path. It does not help if the signing key itself leaks from the maintainer's machine — the same house-versus-road limit as above.
 - **A single operator.** Today there is one repository and one signing key. Relays no longer need to be single: run your own and add it alongside ours (see [docs/relay-setup.md](./docs/relay-setup.md)).
+
+## Directly when both are awake, by relay when not
+
+1. If the other Mac is awake and reachable, the sealed envelope is handed straight to it. No relay is involved and nothing needs to be configured: both routers are opened from the inside.
+2. If not, it is left at the relays, exactly as before.
+3. If no relay answers either, your Mac keeps it, and hands it over the moment the other Mac wakes up.
+
+The envelope is the same on every path, and so is the check on arrival (decryption, signature, duplicates). The watcher (`bump daemon`) keeps the direct connections; only keys of people you are bonded with are let in. Both sides need this version. Some networks cannot be crossed directly — those letters keep using the relays. Code: `lib/direct.js`.
 
 ## Relays in parallel
 
@@ -70,7 +79,7 @@ Use `npm ci`, not `npm install`. The latter rewrites `package-lock.json`, which 
 the signed content, so `bump verify-release` will then correctly report a mismatch (H.S.,
 who hit exactly this on the way in).
 
-Requirements: Node.js 20+, a local AI (Claude Code / Codex CLI / any MCP client). Tailscale is needed **only by the person publishing a relay**. Ports bind to 127.0.0.1 only. No sudo, ever.
+Requirements: Node.js 20+, a local AI (Claude Code / Codex CLI / any MCP client). Tailscale is needed **only by the person publishing a relay**. TCP ports bind to 127.0.0.1 only; the watcher also uses UDP for direct delivery. No sudo, ever.
 
 | Platform | Status |
 |---|---|

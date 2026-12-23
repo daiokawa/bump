@@ -15,6 +15,7 @@
   "license": "FSL-1.1-MIT",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "hyperdht": "^6.37.0",
     "qrcode": "^1.5.4"
   }
 }

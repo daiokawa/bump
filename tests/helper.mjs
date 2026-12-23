@@ -77,7 +77,7 @@ export async function makeHome(relays, peers = 1) {
       return { msg, env: seal({ identity: id, peer: pub(me), pairId: pair, message: msg }) }; };
     them.push({ pair, base, id, letter, post: async (url, body) => { const l = letter(body); await put(url, me.device_id, l.env); return l; } });
   }
-  return { home, me, them, env: { BUMP_HOME: home, MM_SELF: home, MM_RELAY: join(home, 'relay'), HOME: home } };
+  return { home, me, them, env: { BUMP_HOME: home, MM_SELF: home, MM_RELAY: join(home, 'relay'), HOME: home, BUMP_DIRECT: 'off' } };
 }
 export async function put(url, to, envelope) {
   const r = await fetch(url + '/put', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ to_routing_id: to, envelope }) });

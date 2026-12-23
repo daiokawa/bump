@@ -62,6 +62,11 @@ printf 'アプリ版 %s (%s) 宛先:%s\n' "$(date '+%Y-%m-%d')" "$(git rev-parse
 # 既定は Bravo, Inc.（2026-10-30 一本化）。個人の X58CH5PQ9F は失効済みだがキーチェーンに残り、先に見つかるので避ける。
 SIGN_ID="${MM_SIGN_ID:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application: Bravo, Inc\./{print $2; exit}')}"
 [ -n "$SIGN_ID" ] || SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application/ && !/X58CH5PQ9F/{print $2; exit}')"
+# 直接渡す部品（hyperdht）は、機種ごとの実行ファイルを含む。mac 以外の分は落とし、残りは1つずつ署名する
+# （公証は中の実行ファイルも1つずつ見る。フォルダの外側だけの署名では通らない）。
+find "$APP/Contents/Resources/repo/node_modules" -path '*/prebuilds/*' -mindepth 1 -type d ! -name 'darwin-*' -prune -exec rm -rf {} +
+find "$APP/Contents/Resources/repo/node_modules" -type f \( -name '*.node' -o -name '*.bare' \) -print0 \
+  | while IFS= read -r -d '' f; do codesign --force ${SIGN_ID:+--timestamp --options runtime} --sign "${SIGN_ID:--}" "$f" 2>/dev/null || echo "（署名できません: $f）"; done
 if [ -n "$SIGN_ID" ]; then
   codesign --force --deep --timestamp --options runtime --sign "$SIGN_ID" "$APP" \
     && echo "署名: $SIGN_ID" || echo "（署名に失敗。ad-hocに落とします）"
